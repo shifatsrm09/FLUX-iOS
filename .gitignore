@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+xtool/
+.tools/
+*.ipa
+*.p12
+*.mobileprovision
+.DS_Store

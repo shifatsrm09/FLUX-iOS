@@ -1,0 +1,18 @@
+// swift-tools-version: 5.9
+import PackageDescription
+
+let package = Package(
+    name: "FLUX",
+    platforms: [.iOS(.v16)],
+    products: [.library(name: "FLUX", targets: ["FLUX"])],
+    targets: [
+        .target(name: "FLUX", dependencies: ["VLCKit"]),
+        // Pinned official VideoLAN snapshot. This is a development binary,
+        // not a claim that VLCKit 4 or this iOS port is release-ready.
+        .binaryTarget(
+            name: "VLCKit",
+            url: "https://download.videolan.org/cocoapods/unstable/VLCKit-4.0-20261209-2142.zip",
+            checksum: "d24dd8461168aa5a6e5f5248b0d21bd6dcf91345115c966da2edb19c8c480aa5"
+        )
+    ]
+)
