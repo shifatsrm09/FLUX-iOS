@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.iOS(.v16)],
     products: [.library(name: "FLUX", targets: ["FLUX"])],
     targets: [
-        .target(name: "FLUX", dependencies: ["VLCKit"]),
+        .target(name: "FLUX", dependencies: ["VLCKit"], resources: [.copy("Resources")]),
         // Pinned official VideoLAN snapshot. This is a development binary,
         // not a claim that VLCKit 4 or this iOS port is release-ready.
         .binaryTarget(

@@ -1,85 +1,57 @@
-# FLUX-ios
+# FLUX for iPhone
 
-Native SwiftUI iOS port of FLUX, with VLC playback through VLCKit and a
-SwiftPM/xtool build workflow from Windows via WSL. Minimum target: iOS 16.
+A native SwiftUI port of the Windows FLUX media browser for iOS 16 and later. Playback uses VideoLAN’s VLCKit. The app is packaged with SwiftPM and xtool.
 
-This is an initial, uncompiled development scaffold, not the stable Windows app
-or a complete feature port. All project changes belong in this repository.
-`M:\WorkDIR\FLUX` is read-only reference material.
+## Feature adaptation
 
-## Current scope
+| Windows feature | iPhone implementation |
+| --- | --- |
+| Catalog and search | Dhaka Flix h5ai requests, ICC search and detail parsing, Circle categories/search and episodes. Source picker and optional Dhaka search category. |
+| Top Picks | Preferred server selects the corresponding stream or detail page. |
+| Bookmarks | Persistent video and folder bookmarks, with context actions. |
+| Continue Watching | Recent streams and saved positions, with history clearing. |
+| VLC playback | Touch play/pause, seek slider, ten-second jumps, speed, fit/fill, track selection, subtitle delay, equalizer presets, and control lock. |
+| Subtitles | Import through Files or search/download using an OpenSubtitles application API key. |
+| Episodes | Natural sorting and next-episode detection with a series-name guard. |
+| Downloads | Persistent background URLSession transfers, two active transfers, progress, pause/resume where the server supports it, restart, retry, deletion, and recursive folder collection. |
+| Offline Library | Downloaded videos, Files import, search, deletion, and Files app access. |
+| Viewing cache | Optional downloaded copies, 10 GB completed-cache limit, and cache clearing. |
+| Settings | Media server, connection diagnostics, cellular downloads, autoplay, cache, storage, and history. |
+| Desktop integration | SwiftUI navigation and Files import replace desktop windows and folder pickers. Updates use the iOS distribution channel. |
+| Teleparty | Excluded from this port at the user's request. |
 
-- Dark SwiftUI stream-entry screen, HTTP/HTTPS URL validation, and last-opened URL.
-- VLCKit video surface with play/pause and close controls.
-- Pause when leaving the foreground; stop and release the video surface on close.
-- xtool app metadata and a PowerShell build wrapper.
+All iOS-specific behavior remains subject to a successful iOS build and physical-device testing. In particular, background transfer restoration, VLCKit API imports, subtitle attachment, and screen layouts are unverified. Linux syntax parsing does not establish those behaviors.
 
-Catalog/search, playback error and buffering UI, seek/progress restoration,
-audio/subtitle selection, bookmarks, downloads, offline library, and Teleparty
-are not implemented yet. The last-opened URL is stored locally in UserDefaults;
-do not use secret-bearing links on shared devices.
+Circle results follow the response returned by the server, matching the desktop search request. ICC sessions can be supplied in Settings when required. Episode lists opened in the browser are retained for playback, with a series-name guard for directory-based discovery. Cache downloads may temporarily exceed the cache limit until a transfer completes. The OpenSubtitles application key is stored in local app preferences.
 
-## Windows setup
+## Build and install with xtool
 
-Follow the [official xtool Linux/Windows guide](https://github.com/xtool-org/xtool/blob/main/Documentation/xtool.docc/Installation-Linux.md).
-xtool runs through WSL, not the Windows Swift compiler.
+Use the [xtool Linux and Windows installation guide](https://github.com/xtool-org/xtool/blob/main/Documentation/xtool.docc/Installation-Linux.md) for a matching Swift toolchain, xtool release, and Xcode archive. On Windows use WSL 2. On a Linux host run the commands directly.
 
-1. Have a working WSL 2 Linux distribution. Check `wsl --list --verbose` from
-   PowerShell. System installation and toolchain setup occur outside this repo;
-   they have not been performed by this scaffold.
-2. Inside WSL, install the Swift version required by the xtool release you choose,
-   then install that xtool release and verify `swift --version` and `xtool --help`.
-3. Obtain the matching Xcode `.xip` from Apple's developer downloads after signing
-   in and accepting Apple's terms. Run `xtool setup` interactively inside WSL to
-   configure authentication and extract the Darwin SDK. Verify `swift sdk list`.
-   Never put Apple credentials, signing keys, or the Xcode archive in git.
-4. For device deployment, configure USB passthrough/usbmuxd as described by xtool,
-   connect and trust the iPhone, enable Developer Mode when required, and check
-   `xtool devices`.
-5. Choose your signing bundle identifier in `xtool.yml` before distribution.
+1. Install Swift and xtool. Use an xtool release with XCFramework support, such as the 2.0 beta series.
+2. Download the matching Xcode archive from Apple and run `xtool setup` to configure the Darwin SDK. Confirm it appears in `swift sdk list`.
+3. From this repository run `xtool dev build`.
+4. Connect and trust the iPhone, enable Developer Mode, and check `xtool devices`. On WSL configure USB passthrough per the installation guide.
+5. Run `xtool dev run` to sign and deploy with your Apple developer account. Set the bundle identifier in `xtool.yml` if the signing account requires a different one.
 
-From this repository in PowerShell:
+From Windows PowerShell the same build and deployment commands are available through WSL:
 
 ```powershell
 .\tools\build.ps1
 .\tools\build.ps1 -Action run
-# To choose a distribution:
 .\tools\build.ps1 -Distribution Ubuntu
 ```
 
-Equivalent commands inside WSL, after changing into this repository's mounted
-directory, are `xtool dev build` and `xtool dev run`. The wrapper passes the
-actual Windows project path to WSL; it does not assume M: is mounted at /mnt/m.
-The drive must still be accessible to the selected WSL distribution.
+The port pins VideoLAN’s [VLCKit 4 development snapshot](https://github.com/videolan/vlckit/blob/master/Package.swift) dated 2026-12-09. A first build must verify selection of the iOS arm64 slice, linking, embedding, and signing. Review VideoLAN’s redistribution requirements before distributing the app.
 
-## VLC dependency
+## Verification
 
-`Package.swift` pins the binary URL and SHA-256 published in
-[VideoLAN's official Swift package](https://github.com/videolan/vlckit/blob/master/Package.swift)
-at project creation. It is the **VLCKit 4 development snapshot dated 2026-12-09**,
-not a stable release. SwiftPM downloads it on first resolution. Windows VLC DLLs
-cannot be reused on iOS.
+**Compilation.** Swift 6.4.3 and xtool 2.0.0-beta.2 are installed. Source the repository environment with `source tools/env.sh`. Swift syntax parsing and SwiftPM manifest evaluation passed. The IPA build stops at the Xcode archive prompt because no Darwin SDK or Xcode archive is present. iOS type checking, VLCKit linking, and IPA generation remain pending.
 
-First build must verify that xtool processes this XCFramework, links its device
-slice and embeds/signs all required frameworks. API compatibility and playback
-are unverified until that succeeds. Keep the dependency pinned, commit the
-generated Package.resolved if one is produced, and review VideoLAN's license and
-redistribution requirements before shipping.
+Run `bash tools/build.sh` to build an unsigned IPA after SDK installation. Pass `--sign` after configuring Apple signing credentials to generate a signed IPA. Install the SDK using `xtool sdk install /absolute/path/to/Xcode.xip` from a shell where `tools/env.sh` has been sourced.
 
-## Validation status and next checkpoint
+Swiftly stores the toolchain in the user toolchain directory and its environment in the ignored `.tools` directory. xtool runs from an extracted AppImage because FUSE mounting is unavailable here. The Ubuntu Swift binary emits library version warnings on Fedora, but the compiler and manifest checks succeeded.
 
-The authoring environment has no Swift command available. WSL enumeration fails
-with `Wsl/E_ACCESSDENIED`; the Docker Linux engine is unavailable. Consequently,
-no iOS build, IPA, simulator run, or device playback test has succeeded yet.
-The plist XML and PowerShell syntax can be checked locally, but these do not
-validate Swift or VLC linkage.
+**Device testing.** Pending on a physical iPhone. On the first device run, check HTTPS and BDIX HTTP playback, local network permission, directory and episode navigation, seek and resume after a relaunch, audio and subtitle selection, rotation, background pause, and downloading and playing a video in airplane mode.
 
-Next checkpoint: resolve the binary and compile with xtool, fix any SDK/VLCKit
-integration errors, then test a reachable HTTPS stream and a BDIX HTTP stream
-on a physical iPhone. Verify local-network permission, audio, pause/resume,
-rotation, dismissal, failed URLs, and background interruption. Add observable
-playback/error state before expanding the catalog UI.
-
-BDIX server reachability depends on the phone's network. The plist declares
-local-network use and media/local-network transport exceptions; actual HTTP
-behavior with VLCKit needs device verification.
+Catalog sources require a network that can reach the BDIX servers. The app persists bookmarks, stream URLs, and playback positions locally. Direct-stream URLs can contain private tokens, so avoid saving such links on shared phones.
