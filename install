@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$ROOT/tools/env.sh"
+cd "$ROOT"
+IPA_PATH="${1:-xtool/FLUX.ipa}"
+UDID="${2:-}"
+[[ -f "$IPA_PATH" ]] || { echo "IPA not found: $IPA_PATH" >&2; exit 1; }
+DEVICE_ARGS=(--usb)
+[[ -n "$UDID" ]] && DEVICE_ARGS+=(--udid "$UDID")
+exec xtool install "${DEVICE_ARGS[@]}" "$IPA_PATH"
