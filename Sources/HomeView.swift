@@ -113,10 +113,12 @@ struct HomeView: View {
                     }
 
                     List {
-                    SearchServerPicker(serverName: $serverName, hasQuery: !query.isEmpty)
+                    if showSearch {
+                    SearchServerPicker(serverName: $serverName) { searchFocused = false }
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
+                    }
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         if !continueWatching.isEmpty {
                             Section {
@@ -268,6 +270,26 @@ struct HomeView: View {
                             Image(systemName: "link").frame(width: 36, height: 36)
                         }
                         .accessibilityLabel("Open Link")
+                        NavigationLink {
+                            DownloadsScreen(offline: offline)
+                        } label: {
+                            Image(systemName: "arrow.down.circle")
+                                .frame(width: 36, height: 36)
+                                .overlay(alignment: .topTrailing) {
+                                    if offline.activeDownloadCount > 0 {
+                                        Text(offline.activeDownloadCount > 99 ? "99+" : "\(offline.activeDownloadCount)")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 4)
+                                            .frame(minWidth: 16, minHeight: 16)
+                                            .background(Color.fluxAccent, in: Capsule())
+                                            .offset(x: 4, y: -2)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
+                        }
+                        .accessibilityLabel("Downloads")
+                        .accessibilityValue(offline.activeDownloadCount == 0 ? "No active downloads" : "\(offline.activeDownloadCount) downloading")
                         Button { importing = true } label: {
                             Image(systemName: "plus").frame(width: 36, height: 36)
                         }
@@ -287,6 +309,7 @@ struct HomeView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 6)
                 ManagedFilesList(offline: offline, query: libraryQuery, play: play)
+                    .onAppear { offline.reloadLibrary() }
                 }
                 .toolbar(.hidden, for: .navigationBar)
             }
@@ -494,16 +517,39 @@ struct HomeView: View {
 }
 
 private struct SearchServerPicker: View {
-    @Environment(\.isSearching) private var isSearching
     @Binding var serverName: String
-    let hasQuery: Bool
+    let onSelect: () -> Void
 
     var body: some View {
-        if isSearching || hasQuery {
-            Picker("Media server", selection: $serverName) {
-                ForEach(MediaServer.allCases) { Text($0.rawValue).tag($0.rawValue) }
+        Menu {
+            ForEach(MediaServer.allCases) { server in
+                Button {
+                    serverName = server.rawValue
+                    onSelect()
+                } label: {
+                    if serverName == server.rawValue {
+                        Label(server.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(server.rawValue)
+                    }
+                }
             }
+        } label: {
+            HStack(spacing: 8) {
+                Text("Media server").foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text(serverName).foregroundStyle(.primary)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Media server")
+        .accessibilityValue(serverName)
     }
 }
 

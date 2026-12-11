@@ -28,6 +28,7 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     private var tasks: [UUID: URLSessionDownloadTask] = [:]
     var backgroundCompletion: (() -> Void)?
     var activeTitle: String? { records.first { $0.status == "Downloading" }?.item.title }
+    var activeDownloadCount: Int { records.filter { $0.file == nil && $0.status == "Downloading" }.count }
     var storageBytes: Int64 { records.filter { $0.file != nil }.reduce(0) { $0 + $1.received } }
 
     private override init() {
@@ -240,6 +241,14 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
             return nil
         }
         return record.received
+    }
+
+    /// Reconcile files when Library is opened, including files added through Files.
+    /// Completed URLSession downloads also refresh this list immediately on completion.
+    func reloadLibrary() {
+        migrateFiles()
+        refreshItems()
+        save()
     }
 
     func cachedItem(_ item: MediaItem) -> MediaItem {

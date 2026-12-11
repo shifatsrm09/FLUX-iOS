@@ -8,6 +8,7 @@ struct DownloadsScreen: View {
         ManagedFilesList(offline: offline, completedOnly: false, query: query)
             .navigationTitle("Downloads")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.visible, for: .navigationBar)
             .searchable(text: $query, prompt: "Search downloads")
     }
 }

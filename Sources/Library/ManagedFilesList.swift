@@ -19,7 +19,11 @@ struct ManagedFilesList: View {
             (!completedOnly || offline.localItem($0.id) != nil) &&
             (query.isEmpty || $0.item.title.localizedCaseInsensitiveContains(query))
         }
-        return sortNewest ? Array(records.reversed()) : records.sorted { $0.item.title.localizedStandardCompare($1.item.title) == .orderedAscending }
+        let sorted = sortNewest ? Array(records.reversed()) : records.sorted { $0.item.title.localizedStandardCompare($1.item.title) == .orderedAscending }
+        guard !completedOnly else { return sorted }
+        // Keep current transfers above finished files, preserving the chosen sort in each group.
+        let active = sorted.filter { $0.status == "Downloading" }
+        return active + sorted.filter { $0.status != "Downloading" }
     }
     private var chosen: [DownloadRecord] { offline.records.filter { selected.contains($0.id) } }
     private var sharedURLs: [URL] { chosen.compactMap { offline.localItem($0.id)?.url } }
@@ -53,9 +57,7 @@ struct ManagedFilesList: View {
             .frame(minHeight: 44)
 
             List {
-                if completedOnly {
-                    NavigationLink("Downloads") { DownloadsScreen(offline: offline) }
-                } else if offline.collecting {
+                if !completedOnly && offline.collecting {
                     ProgressView("Finding videos in folder")
                     Button("Stop finding videos") { offline.stopFolderCollection() }
                 }
