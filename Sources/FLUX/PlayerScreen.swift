@@ -48,6 +48,9 @@ struct PlayerScreen: View {
     @State private var searchSubtitle = false
     @State private var importSubtitle = false
     @State private var showPlaylist = false
+    @State private var showAudioSubSheet = false
+    @State private var showAspectSheet = false
+    @State private var showMoreSheet = false
     @State private var subtitleError: String?
     @State private var locked = false
     @State private var showUnlockHint = false
@@ -296,6 +299,150 @@ struct PlayerScreen: View {
                     }
                 }
             }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showAudioSubSheet, onDismiss: { scheduleControlsAutoHide() }) {
+            NavigationStack {
+                List {
+                    if !playback.audioTracks.isEmpty {
+                        Section("Audio") {
+                            trackButtons(playback.audioTracks)
+                        }
+                    }
+                    Section("Subtitles") {
+                        Button {
+                            playback.player.deselectAllTextTracks()
+                            playback.refresh()
+                        } label: {
+                            HStack {
+                                Text("Off").foregroundStyle(.primary)
+                                Spacer()
+                                if playback.subtitleTracks.allSatisfy({ !$0.isSelected }) {
+                                    Image(systemName: "checkmark").foregroundStyle(vlcOrange)
+                                }
+                            }
+                        }
+                        trackButtons(playback.subtitleTracks)
+                    }
+                    Section("Subtitle Tools") {
+                        Button("Find Subtitles") {
+                            showAudioSubSheet = false
+                            searchSubtitle = true
+                        }
+                        Button("Import Subtitle") {
+                            showAudioSubSheet = false
+                            importSubtitle = true
+                        }
+                        HStack {
+                            Text("Timing Delay")
+                            Spacer()
+                            Button("-0.5s") { playback.player.currentVideoSubTitleDelay -= 500_000 }
+                                .buttonStyle(.bordered)
+                            Button("Reset") { playback.player.currentVideoSubTitleDelay = 0 }
+                                .buttonStyle(.bordered)
+                            Button("+0.5s") { playback.player.currentVideoSubTitleDelay += 500_000 }
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                }
+                .navigationTitle("Audio & Subtitles")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { showAudioSubSheet = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showAspectSheet, onDismiss: { scheduleControlsAutoHide() }) {
+            NavigationStack {
+                List {
+                    ForEach(VLCAspectOption.allCases) { option in
+                        Button {
+                            aspectOption = option
+                            option.apply(to: playback.player)
+                            showCenterHUD(option.rawValue)
+                            showAspectSheet = false
+                        } label: {
+                            HStack {
+                                Text(option.rawValue)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                if aspectOption == option {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(vlcOrange)
+                                }
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Aspect Ratio")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { showAspectSheet = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showMoreSheet, onDismiss: { scheduleControlsAutoHide() }) {
+            NavigationStack {
+                List {
+                    Section("Playback Speed") {
+                        ForEach([Float(0.25), 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in
+                            Button {
+                                speed = rate
+                                playback.player.rate = rate
+                                showCenterHUD("\(rate.formatted())×")
+                            } label: {
+                                HStack {
+                                    Text("\(rate.formatted())×")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    if speed == rate {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(vlcOrange)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Section("Seek") {
+                        Button("Jump Back 10s") {
+                            playback.jump(-10)
+                            showMoreSheet = false
+                        }
+                        .disabled(!playback.seekable)
+                        Button("Jump Forward 10s") {
+                            playback.jump(10)
+                            showMoreSheet = false
+                        }
+                        .disabled(!playback.seekable)
+                    }
+                    Section("Equalizer") {
+                        Button("Off") { playback.player.equalizer = nil }
+                        ForEach(Array(VLCAudioEqualizer.presets.enumerated()), id: \.offset) { entry in
+                            Button(entry.element.name) {
+                                playback.player.equalizer = VLCAudioEqualizer(preset: entry.element)
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Playback Options")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { showMoreSheet = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .fileImporter(isPresented: $importSubtitle, allowedContentTypes: [.data]) { result in
             do {
@@ -360,7 +507,7 @@ struct PlayerScreen: View {
             }
             .accessibilityLabel("Close player")
 
-            Text((currentItem ?? item).title)
+            Text((currentItem ?? item).title.withoutMediaExtension)
                 .font(.system(size: 15, weight: .regular))
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -452,25 +599,9 @@ struct PlayerScreen: View {
                     }
                     .accessibilityLabel("Lock playback controls")
 
-                    Menu {
-                        if !playback.audioTracks.isEmpty {
-                            Section("Audio") { trackButtons(playback.audioTracks) }
-                        }
-                        if !playback.subtitleTracks.isEmpty {
-                            Section("Subtitles") {
-                                Button("Off") { playback.player.deselectAllTextTracks() }
-                                trackButtons(playback.subtitleTracks)
-                            }
-                        }
-                        Section("Subtitle Tools") {
-                            Button("Find Subtitles") { searchSubtitle = true }
-                            Button("Import Subtitle") { importSubtitle = true }
-                            Menu("Subtitle Timing") {
-                                Button("Earlier by 0.5 seconds") { playback.player.currentVideoSubTitleDelay -= 500_000 }
-                                Button("Later by 0.5 seconds") { playback.player.currentVideoSubTitleDelay += 500_000 }
-                                Button("Reset") { playback.player.currentVideoSubTitleDelay = 0 }
-                            }
-                        }
+                    Button {
+                        hideControlsWorkItem?.cancel()
+                        showAudioSubSheet = true
                     } label: {
                         VLCSpeechBubbleIcon()
                             .frame(width: 30, height: 30)
@@ -530,73 +661,18 @@ struct PlayerScreen: View {
                 Spacer()
 
                 HStack(spacing: 20) {
-                    Menu {
-                        ForEach(VLCAspectOption.allCases) { option in
-                            Button {
-                                aspectOption = option
-                                option.apply(to: playback.player)
-                                showCenterHUD(option.rawValue)
-                                scheduleControlsAutoHide()
-                            } label: {
-                                if aspectOption == option {
-                                    Label(option.rawValue, systemImage: "checkmark")
-                                } else {
-                                    Text(option.rawValue)
-                                }
-                            }
-                        }
+                    Button {
+                        hideControlsWorkItem?.cancel()
+                        showAspectSheet = true
                     } label: {
                         VLCAspectRatioIcon()
                             .frame(width: 30, height: 30)
                     }
                     .accessibilityLabel("Aspect ratio")
 
-                    Menu {
-                        Menu("Playback Speed") {
-                            ForEach([Float(0.25), 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in
-                                Button {
-                                    speed = rate
-                                    playback.player.rate = rate
-                                    showCenterHUD("\(rate.formatted())×")
-                                } label: {
-                                    if speed == rate {
-                                        Label("\(rate.formatted())×", systemImage: "checkmark")
-                                    } else {
-                                        Text("\(rate.formatted())×")
-                                    }
-                                }
-                            }
-                        }
-                        Button("Jump Back 10s") { playback.jump(-10) }
-                            .disabled(!playback.seekable)
-                        Button("Jump Forward 10s") { playback.jump(10) }
-                            .disabled(!playback.seekable)
-                        Menu("Equalizer") {
-                            Button("Off") { playback.player.equalizer = nil }
-                            ForEach(Array(VLCAudioEqualizer.presets.enumerated()), id: \.offset) { entry in
-                                Button(entry.element.name) {
-                                    playback.player.equalizer = VLCAudioEqualizer(preset: entry.element)
-                                }
-                            }
-                        }
-                        Menu("Aspect Ratio") {
-                            ForEach(VLCAspectOption.allCases) { option in
-                                Button {
-                                    aspectOption = option
-                                    option.apply(to: playback.player)
-                                    showCenterHUD(option.rawValue)
-                                } label: {
-                                    if aspectOption == option {
-                                        Label(option.rawValue, systemImage: "checkmark")
-                                    } else {
-                                        Text(option.rawValue)
-                                    }
-                                }
-                            }
-                        }
-                        Divider()
-                        Button("Find Subtitles") { searchSubtitle = true }
-                        Button("Import Subtitle") { importSubtitle = true }
+                    Button {
+                        hideControlsWorkItem?.cancel()
+                        showMoreSheet = true
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 19, weight: .semibold))
@@ -676,7 +752,8 @@ struct PlayerScreen: View {
 
     private func scheduleControlsAutoHide() {
         hideControlsWorkItem?.cancel()
-        guard playback.playing, !scrubbing, !locked else { return }
+        let anySheetOpen = showPlaylist || showAudioSubSheet || showAspectSheet || showMoreSheet || searchSubtitle || importSubtitle
+        guard playback.playing, !scrubbing, !locked, !anySheetOpen else { return }
         let item = DispatchWorkItem {
             withAnimation(.easeInOut(duration: 0.25)) {
                 showControls = false

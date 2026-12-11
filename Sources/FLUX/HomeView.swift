@@ -14,7 +14,11 @@ struct HomeView: View {
     @State private var query = ""
     @State private var showSearch = false
     @FocusState private var searchFocused: Bool
+    @State private var selectedTab = 0
+    @State private var browsePath = NavigationPath()
     @State private var showAllTopPicks = false
+    @State private var renamingItem: MediaItem?
+    @State private var renameText = ""
     @State private var error: String?
     @StateObject private var offline = OfflineLibrary.shared
     @StateObject private var searchStore = SearchStore()
@@ -25,8 +29,16 @@ struct HomeView: View {
     private var continueWatching: [MediaItem] { recent.filter { $0.kind == .video } }
 
     var body: some View {
-        TabView {
-            NavigationStack {
+        TabView(selection: Binding(
+            get: { selectedTab },
+            set: { newTab in
+                if newTab == 0 {
+                    resetBrowseToInitialState()
+                }
+                selectedTab = newTab
+            }
+        )) {
+            NavigationStack(path: $browsePath) {
                 VStack(spacing: 0) {
                     HStack {
                         Text("FLUX")
@@ -54,9 +66,12 @@ struct HomeView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if searchFocused { searchFocused = false }
+                    }
 
-                    List {
-                        if showSearch {
+                    if showSearch {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass")
                                 .foregroundStyle(.secondary)
@@ -78,15 +93,19 @@ struct HomeView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 6)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
+                    List {
+                    SearchServerPicker(serverName: $serverName, hasQuery: !query.isEmpty)
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    SearchServerPicker(serverName: $serverName, hasQuery: !query.isEmpty)
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         if !continueWatching.isEmpty {
-                            Section("Continue Watching") {
+                            Section {
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     LazyHStack(alignment: .top, spacing: 12) {
                                         ForEach(continueWatching) { item in
@@ -97,18 +116,29 @@ struct HomeView: View {
                                             .contextMenu { actions(item) }
                                         }
                                     }
-                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 6)
                                 }
-                                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                                .listRowInsets(EdgeInsets())
                                 .listRowBackground(Color.clear)
                                 .listRowSeparator(.hidden)
+                            } header: {
+                                Text("Continue Watching")
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .textCase(nil)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 16)
+                                    .padding(.top, 8)
+                                    .padding(.bottom, 2)
                             }
+                            .listRowInsets(EdgeInsets())
                         }
                         let picks = Catalog.picks(for: server)
                         if !picks.isEmpty {
                             let visiblePicks = showAllTopPicks ? picks : Array(picks.prefix(6))
                             let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
-                            Section("Top Picks") {
+                            Section {
                                 VStack(alignment: .leading, spacing: 10) {
                                     LazyVGrid(columns: columns, spacing: 14) {
                                         ForEach(visiblePicks) { item in
@@ -143,17 +173,29 @@ struct HomeView: View {
                                         .buttonStyle(.plain)
                                     }
                                 }
-                                .padding(.vertical, 4)
-                                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 6)
+                                .listRowInsets(EdgeInsets())
                                 .listRowBackground(Color.clear)
                                 .listRowSeparator(.hidden)
+                            } header: {
+                                Text("Top Picks")
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .textCase(nil)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 16)
+                                    .padding(.top, 8)
+                                    .padding(.bottom, 2)
                             }
+                            .listRowInsets(EdgeInsets())
                         }
                         categories(server.rawValue, server.categories, kind: server.kind)
                     } else {
                         SearchResultsView(query: query, server: server, store: searchStore, play: play, actions: actions)
                     }
                     }
+                    .listStyle(.plain)
                     .refreshable {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                             showSearch = true
@@ -161,6 +203,11 @@ struct HomeView: View {
                         searchFocused = true
                     }
                     .scrollDismissesKeyboard(.interactively)
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            if searchFocused { searchFocused = false }
+                        }
+                    )
                     .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showSearch)
                     .animation(.easeInOut(duration: 0.2), value: serverName)
                 }
@@ -170,6 +217,7 @@ struct HomeView: View {
                 }
             }
             .tabItem { Label("Browse", systemImage: "rectangle.grid.2x2") }
+            .tag(0)
 
             NavigationStack {
                 List { rows(bookmarks) }
@@ -179,6 +227,7 @@ struct HomeView: View {
                     .navigationTitle("Bookmarks")
             }
             .tabItem { Label("Bookmarks", systemImage: "bookmark") }
+            .tag(1)
 
             NavigationStack {
                 List {
@@ -186,12 +235,86 @@ struct HomeView: View {
                         NavigationLink("Downloads") { DownloadsScreen(offline: offline) }
                     }
                     Section("On This iPhone") {
-                        if offline.items.isEmpty { Text("No offline videos yet").foregroundStyle(.secondary) }
-                        ForEach(offline.items.filter { libraryQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(libraryQuery) }) { item in
-                            Button { play(item) } label: { Label(item.title, systemImage: "play.rectangle") }
-                                .swipeActions {
-                                    Button("Delete", role: .destructive) { offline.delete(item) }
+                        let filtered = offline.items.filter { libraryQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(libraryQuery) }
+                        if filtered.isEmpty {
+                            Text(offline.items.isEmpty ? "No offline videos yet" : "No matching videos")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(filtered) { item in
+                            HStack(spacing: 12) {
+                                Button {
+                                    play(item)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .fill(Color.fluxAccent.opacity(0.16))
+                                            .frame(width: 44, height: 44)
+                                            .overlay {
+                                                Image(systemName: "play.fill")
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(Color.fluxAccent)
+                                            }
+
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(item.title.withoutMediaExtension)
+                                                .font(.body.weight(.medium))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(2)
+                                            Text(libraryDetail(for: item))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer(minLength: 4)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+
+                                Menu {
+                                    Button { play(item) } label: {
+                                        Label("Play", systemImage: "play.fill")
+                                    }
+                                    Button {
+                                        renameText = item.title.withoutMediaExtension
+                                        renamingItem = item
+                                    } label: {
+                                        Label("Rename", systemImage: "pencil")
+                                    }
+                                    ShareLink(item: item.url) {
+                                        Label("Share", systemImage: "square.and.arrow.up")
+                                    }
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        offline.delete(item)
+                                    } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                        .font(.title3)
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 32, height: 32)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.vertical, 2)
+                            .contextMenu {
+                                Button { play(item) } label: { Label("Play", systemImage: "play.fill") }
+                                Button {
+                                    renameText = item.title.withoutMediaExtension
+                                    renamingItem = item
+                                } label: { Label("Rename", systemImage: "pencil") }
+                                ShareLink(item: item.url) { Label("Share", systemImage: "square.and.arrow.up") }
+                                Button(role: .destructive) { offline.delete(item) } label: { Label("Delete", systemImage: "trash") }
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button("Delete", role: .destructive) { offline.delete(item) }
+                                Button("Rename") {
+                                    renameText = item.title.withoutMediaExtension
+                                    renamingItem = item
+                                }
+                                .tint(Color.fluxAccent)
+                            }
                         }
                     }
                 }
@@ -210,8 +333,10 @@ struct HomeView: View {
                 }
             }
             .tabItem { Label("Library", systemImage: "film.stack") }
+            .tag(2)
             NavigationStack { SettingsScreen(offline: offline) }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tag(3)
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.movie, .video, .data], allowsMultipleSelection: true) { result in
             do { offline.importFiles(try result.get()) }
@@ -227,6 +352,21 @@ struct HomeView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Enter a direct video URL.")
+        }
+        .alert("Rename Video", isPresented: Binding(
+            get: { renamingItem != nil },
+            set: { if !$0 { renamingItem = nil } }
+        )) {
+            TextField("Video name", text: $renameText)
+            Button("Save") {
+                if let target = renamingItem {
+                    offline.rename(target, to: renameText)
+                }
+                renamingItem = nil
+            }
+            Button("Cancel", role: .cancel) { renamingItem = nil }
+        } message: {
+            Text("Enter a new display name for this video.")
         }
         .alert("FLUX", isPresented: Binding(
             get: { error != nil || offline.error != nil },
@@ -346,8 +486,11 @@ private struct PosterCard: View {
                         .clipped()
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(item.title).font(.caption.weight(.semibold)).lineLimit(2)
+            .clipShape(Rectangle())
+            Text(item.title.withoutMediaExtension)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
         }
         .frame(maxWidth: flexible ? .infinity : 116, alignment: .leading)
     }
@@ -359,6 +502,27 @@ private struct PosterCard: View {
             Rectangle().fill(.thinMaterial)
                 .overlay(Image(systemName: "film").font(.title))
         }
+    }
+}
+
+private extension HomeView {
+    func resetBrowseToInitialState() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            browsePath = NavigationPath()
+            showSearch = false
+            searchFocused = false
+            query = ""
+            showAllTopPicks = false
+        }
+    }
+
+    func libraryDetail(for item: MediaItem) -> String {
+        let ext = item.url.pathExtension.uppercased()
+        if let bytes = offline.fileSize(for: item) {
+            let formatted = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            return ext.isEmpty ? formatted : "\(formatted) • \(ext)"
+        }
+        return ext.isEmpty ? "Offline Video" : ext
     }
 }
 

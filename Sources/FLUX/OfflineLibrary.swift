@@ -141,6 +141,40 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
         if let record = records.first(where: { localURL($0) == item.url }) { remove(record.id) }
     }
 
+    func rename(_ item: MediaItem, to newTitle: String) {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = records.firstIndex(where: { localURL($0) == item.url }) else { return }
+        let old = records[index]
+        var updatedItem = MediaItem(
+            title: trimmed,
+            url: old.item.url,
+            kind: old.item.kind,
+            poster: old.item.poster,
+            detail: old.item.detail
+        )
+        updatedItem.episodes = old.item.episodes
+        records[index] = DownloadRecord(
+            id: old.id,
+            item: updatedItem,
+            status: old.status,
+            received: old.received,
+            expected: old.expected,
+            file: old.file,
+            resumeData: old.resumeData,
+            cached: old.cached
+        )
+        save()
+        refreshItems()
+    }
+
+    func fileSize(for item: MediaItem) -> Int64? {
+        guard let record = records.first(where: { localURL($0) == item.url }), record.received > 0 else {
+            return nil
+        }
+        return record.received
+    }
+
     func cachedItem(_ item: MediaItem) -> MediaItem {
         guard let record = records.first(where: { $0.item.url == item.url }),
               let url = localURL(record), files.fileExists(atPath: url.path) else { return item }
