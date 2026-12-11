@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import UIKit
 import AVFAudio
 import VLCKit
@@ -237,13 +238,13 @@ struct PlayerScreen: View {
         return next
     }
 
-    private func trackButtons(_ tracks: [VLCMediaPlayerTrack]) -> some View {
+    private func trackButtons(_ tracks: [VLCMediaPlayer.Track]) -> some View {
         ForEach(Array(tracks.enumerated()), id: \.offset) { entry in
             Button {
-                entry.element.selectedExclusively = true
+                entry.element.isSelectedExclusively = true
                 playback.refresh()
             } label: {
-                let title = entry.element.trackName ?? "Track \(entry.offset + 1)"
+                let title = entry.element.trackName
                 if entry.element.isSelected {
                     Label(title, systemImage: "checkmark")
                 } else {
@@ -262,8 +263,8 @@ private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published private(set) var seekable = false
     @Published private(set) var position = 0.0
     @Published private(set) var elapsed = "0:00"
-    @Published private(set) var audioTracks: [VLCMediaPlayerTrack] = []
-    @Published private(set) var subtitleTracks: [VLCMediaPlayerTrack] = []
+    @Published private(set) var audioTracks: [VLCMediaPlayer.Track] = []
+    @Published private(set) var subtitleTracks: [VLCMediaPlayer.Track] = []
 
     private(set) var finished = false
     private var url: URL?
@@ -344,15 +345,15 @@ private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate
         }
         playing = player.isPlaying
         seekable = player.isSeekable
-        elapsed = player.time.stringValue ?? "0:00"
+        elapsed = player.time.stringValue
         audioTracks = player.audioTracks
         subtitleTracks = player.textTracks
         if !selectedDialogue, UserDefaults.standard.object(forKey: "preferDialogue") as? Bool ?? true,
            let track = subtitleTracks.first(where: {
-               let name = ($0.trackName ?? "").lowercased()
+               let name = $0.trackName.lowercased()
                return name.contains("english") && !name.contains("sign") && !name.contains("song")
            }) {
-            track.selectedExclusively = true
+            track.isSelectedExclusively = true
             selectedDialogue = true
         }
         UIApplication.shared.isIdleTimerDisabled = playing || previousIdleTimer == true

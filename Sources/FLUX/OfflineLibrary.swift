@@ -236,8 +236,8 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let index = index(task) else { return }
         tasks[records[index].id] = nil
-        if let error = error as NSError, records[index].status != "Pausing" && records[index].status != "Paused" {
-            records[index].resumeData = error.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+        if let error, records[index].status != "Pausing" && records[index].status != "Paused" {
+            records[index].resumeData = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
             records[index].status = "Failed"
             self.error = "\(records[index].item.title): \(error.localizedDescription)"
         }

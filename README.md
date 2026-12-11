@@ -20,7 +20,7 @@ A native SwiftUI port of the Windows FLUX media browser for iOS 16 and later. Pl
 | Desktop integration | SwiftUI navigation and Files import replace desktop windows and folder pickers. Updates use the iOS distribution channel. |
 | Teleparty | Excluded from this port at the user's request. |
 
-All iOS-specific behavior remains subject to a successful iOS build and physical-device testing. In particular, background transfer restoration, VLCKit API imports, subtitle attachment, and screen layouts are unverified. Linux syntax parsing does not establish those behaviors.
+The iOS arm64 build succeeded using Xcode 27.2 and xtool 2.0.0-beta.2. Physical-device verification remains pending for background transfer restoration, subtitle attachment, playback, and screen layouts.
 
 Circle results follow the response returned by the server, matching the desktop search request. ICC sessions can be supplied in Settings when required. Episode lists opened in the browser are retained for playback, with a series-name guard for directory-based discovery. Cache downloads may temporarily exceed the cache limit until a transfer completes. The OpenSubtitles application key is stored in local app preferences.
 
@@ -46,11 +46,13 @@ The port pins VideoLAN’s [VLCKit 4 development snapshot](https://github.com/vi
 
 ## Verification
 
-**Compilation.** Swift 6.4.3 and xtool 2.0.0-beta.2 are installed. Source the repository environment with `source tools/env.sh`. Swift syntax parsing and SwiftPM manifest evaluation passed. The IPA build stops at the Xcode archive prompt because no Darwin SDK or Xcode archive is present. iOS type checking, VLCKit linking, and IPA generation remain pending.
+**Compilation.** On December 11, 2026, the iOS arm64 build succeeded with Swift 6.4.3, xtool 2.0.0-beta.2, and the Darwin SDK extracted from Xcode 27.2. The unsigned IPA is `xtool/FLUX.ipa` (45,672,383 bytes). Its ZIP integrity, embedded VLCKit framework, catalog resources, and iOS 16 deployment target were checked.
 
-Run `bash tools/build.sh` to build an unsigned IPA after SDK installation. Pass `--sign` after configuring Apple signing credentials to generate a signed IPA. Install the SDK using `xtool sdk install /absolute/path/to/Xcode.xip` from a shell where `tools/env.sh` has been sourced.
+The VideoLAN HTTP/2 download failed midway. The archive was fetched over HTTP/1.1 using partial transfers and verified against the pinned SHA-256. To prepare a local framework again, run `bash tools/prepare-vlc.sh`. The build wrapper automatically uses that verified local framework when `.tools/vlckit-path` exists. Without a local framework override, Package.swift retains the pinned remote binary dependency.
 
-Swiftly stores the toolchain in the user toolchain directory and its environment in the ignored `.tools` directory. xtool runs from an extracted AppImage because FUSE mounting is unavailable here. The Ubuntu Swift binary emits library version warnings on Fedora, but the compiler and manifest checks succeeded.
+Run `bash tools/build.sh` for an unsigned IPA. Use `bash tools/build.sh --sign` after configuring Apple signing and device provisioning for an installable IPA. The current unsigned artifact contains no provisioning profile.
+
+Swiftly stores the compiler in the user toolchain directory. Tool configuration, downloads, and the extracted AppImage live under the ignored `.tools` directory. Fedora library version warnings still appear, but the iOS build completes.
 
 **Device testing.** Pending on a physical iPhone. On the first device run, check HTTPS and BDIX HTTP playback, local network permission, directory and episode navigation, seek and resume after a relaunch, audio and subtitle selection, rotation, background pause, and downloading and playing a video in airplane mode.
 
