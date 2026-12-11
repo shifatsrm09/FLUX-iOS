@@ -727,8 +727,10 @@ struct PlayerScreen: View {
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 19, weight: .regular))
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Close player")
 
             Text((currentItem ?? item).title.withoutMediaExtension)
@@ -737,15 +739,17 @@ struct PlayerScreen: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 16) {
+            HStack(spacing: 8) {
                 Button {
                     isLandscape.toggle()
                     requestOrientation(landscape: isLandscape)
                     scheduleControlsAutoHide()
                 } label: {
                     VLCRotateIcon()
-                        .frame(width: 28, height: 28)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Rotate screen")
 
                 Button {
@@ -755,8 +759,10 @@ struct PlayerScreen: View {
                     }
                 } label: {
                     VLCPlaylistIcon()
-                        .frame(width: 28, height: 28)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Playlist")
             }
         }
@@ -805,30 +811,36 @@ struct PlayerScreen: View {
             .accessibilityLabel("Playback position")
 
             HStack {
-                HStack(spacing: 20) {
+                HStack(spacing: 10) {
                     Button {
                         locked = true
                         showUnlockHint = false
                         hideControlsWorkItem?.cancel()
                     } label: {
                         VLCLockIcon()
-                            .frame(width: 30, height: 30)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("Lock playback controls")
 
                     Button {
                         hideControlsWorkItem?.cancel()
-                        showAudioSubSheet = true
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                            showAudioSubSheet = true
+                        }
                     } label: {
                         VLCSpeechBubbleIcon()
-                            .frame(width: 30, height: 30)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("Audio and subtitles")
                 }
 
                 Spacer()
 
-                HStack(spacing: 26) {
+                HStack(spacing: 16) {
                     Button {
                         if let prev = previousEpisode {
                             currentItem = prev
@@ -840,8 +852,10 @@ struct PlayerScreen: View {
                     } label: {
                         Image(systemName: "backward.end.fill")
                             .font(.system(size: 18, weight: .semibold))
-                            .frame(width: 32, height: 32)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel(previousEpisode != nil ? "Previous episode" : "Back ten seconds")
 
                     Button {
@@ -856,7 +870,10 @@ struct PlayerScreen: View {
                                 .font(.system(size: 16, weight: .bold))
                                 .offset(x: playback.playing ? 0 : 1)
                         }
+                        .frame(width: 48, height: 48)
+                        .contentShape(Circle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel(playback.playing ? "Pause" : "Play")
 
                     Button {
@@ -870,16 +887,18 @@ struct PlayerScreen: View {
                     } label: {
                         Image(systemName: "forward.end.fill")
                             .font(.system(size: 18, weight: .semibold))
-                            .frame(width: 32, height: 32)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel(nextEpisode != nil ? "Next episode" : "Forward ten seconds")
                 }
 
                 Spacer()
 
-                HStack(spacing: 20) {
+                HStack(spacing: 10) {
                     VLCAspectRatioIcon()
-                        .frame(width: 30, height: 30)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             let all = VLCAspectOption.allCases
@@ -904,8 +923,10 @@ struct PlayerScreen: View {
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 19, weight: .semibold))
-                            .frame(width: 30, height: 30)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("More playback options")
                 }
             }
