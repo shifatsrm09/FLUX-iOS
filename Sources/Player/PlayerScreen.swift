@@ -446,7 +446,7 @@ struct PlayerScreen: View {
                     }
                 }
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showMoreSheet, onDismiss: { scheduleControlsAutoHide() }) {
@@ -741,14 +741,25 @@ struct PlayerScreen: View {
                 Spacer()
 
                 HStack(spacing: 20) {
-                    Button {
-                        hideControlsWorkItem?.cancel()
-                        showAspectSheet = true
-                    } label: {
-                        VLCAspectRatioIcon()
-                            .frame(width: 30, height: 30)
-                    }
-                    .accessibilityLabel("Aspect ratio")
+                    VLCAspectRatioIcon()
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            let all = VLCAspectOption.allCases
+                            if let idx = all.firstIndex(of: aspectOption) {
+                                let next = all[(idx + 1) % all.count]
+                                aspectOption = next
+                                next.apply(to: playback.player)
+                                showCenterHUD(next.rawValue)
+                            }
+                            scheduleControlsAutoHide()
+                        }
+                        .onLongPressGesture(minimumDuration: 0.35) {
+                            hideControlsWorkItem?.cancel()
+                            showAspectSheet = true
+                        }
+                        .accessibilityLabel("Aspect ratio")
+                        .accessibilityHint("Tap to cycle aspect ratio, hold for all options")
 
                     Button {
                         hideControlsWorkItem?.cancel()
