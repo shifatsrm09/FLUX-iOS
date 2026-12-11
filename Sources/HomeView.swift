@@ -3,7 +3,9 @@ import UniformTypeIdentifiers
 
 struct HomeView: View {
     @ObservedObject private var party = TelepartySession.shared
+    @ObservedObject private var sharedPlayback = Playback.shared
     @State private var showTeleparty = false
+    @State private var miniPlayerItem: MediaItem?
     @AppStorage("bookmarkedMedia") private var bookmarkData = Data()
     @AppStorage("recentMedia") private var recentData = Data()
     @AppStorage("lastStreamAddress") private var lastAddress = ""
@@ -47,13 +49,6 @@ struct HomeView: View {
                             .font(.title2.bold())
                             .foregroundStyle(.primary)
                         Spacer()
-                        Button { showTeleparty = true } label: {
-                            Image(systemName: party.active ? "person.2.fill" : "person.2")
-                                .foregroundStyle(party.active ? Color.green : Color.white)
-                                .frame(width: 36, height: 36)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Teleparty")
                         Button {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                                 showSearch.toggle()
@@ -384,10 +379,76 @@ struct HomeView: View {
             catch { self.error = error.localizedDescription }
         }
         .fullScreenCover(item: $stream) { PlayerScreen(item: $0) }
+        .overlay(alignment: .bottom) {
+            if let mini = miniPlayerItem, party.active, stream == nil {
+                HStack(spacing: 12) {
+                    Button {
+                        stream = mini
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "person.2.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.green)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(mini.title.withoutMediaExtension)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Text(party.status)
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.7))
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        sharedPlayback.toggle()
+                    } label: {
+                        Image(systemName: sharedPlayback.playing ? "pause.fill" : "play.fill")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        sharedPlayback.stop()
+                        miniPlayerItem = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial)
+                .background(Color.black.opacity(0.8))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 10)
+                .padding(.bottom, 56)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .onChange(of: party.active) { active in
+            if !active && stream == nil {
+                sharedPlayback.stop()
+                miniPlayerItem = nil
+            }
+        }
         .sheet(isPresented: $showTeleparty) { TelepartyScreen() }
         .onReceive(party.$requestedMedia) { item in
             guard let item, stream == nil else { return }
             showTeleparty = false
+            miniPlayerItem = item
             stream = item
         }
         .alert("Open Link", isPresented: $openingLink) {
@@ -486,7 +547,9 @@ struct HomeView: View {
             let updated = [item] + recent.filter { $0.id != item.id }
             recentData = encode(Array(updated.prefix(30)))
         }
-        stream = party.active ? item : offline.cachedItem(item)
+        let resolved = party.active ? item : offline.cachedItem(item)
+        miniPlayerItem = resolved
+        stream = resolved
         if UserDefaults.standard.bool(forKey: "viewingCache") { offline.download(item, cached: true) }
     }
 

@@ -43,13 +43,13 @@ enum VLCAspectOption: String, CaseIterable, Identifiable {
 
 struct PlayerScreen: View {
     @ObservedObject private var party = TelepartySession.shared
-    @State private var showTeleparty = false
     let item: MediaItem
     @State private var episodes: [MediaItem] = []
     @State private var currentItem: MediaItem?
     @State private var searchSubtitle = false
     @State private var importSubtitle = false
     @State private var showPlaylist = false
+    @State private var showTelepartySidebar = false
     @State private var showAudioSubSheet = false
     @State private var showAspectSheet = false
     @State private var showMoreSheet = false
@@ -73,7 +73,7 @@ struct PlayerScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @StateObject private var playback = Playback()
+    @ObservedObject private var playback = Playback.shared
     @State private var showControls = true
     @State private var scrubbing = false
     @State private var sliderPosition = 0.0
@@ -358,6 +358,36 @@ struct PlayerScreen: View {
                 }
                 .zIndex(20)
             }
+            if showTelepartySidebar {
+                GeometryReader { geo in
+                    let isPortrait = geo.size.height > geo.size.width
+                    ZStack(alignment: .trailing) {
+                        Color.black.opacity(0.45)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                    showTelepartySidebar = false
+                                }
+                                scheduleControlsAutoHide()
+                            }
+
+                        TelepartyScreen(onClose: {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                showTelepartySidebar = false
+                            }
+                            scheduleControlsAutoHide()
+                        })
+                        .padding(.top, isPortrait ? 8 : 0)
+                            .frame(width: geo.size.width * (isPortrait ? 0.75 : 0.5))
+                            .frame(maxHeight: .infinity)
+                            .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
+                            .background(Color.black.opacity(0.75), ignoresSafeAreaEdges: .all)
+                            .transition(.move(edge: .trailing))
+                    }
+                }
+                .zIndex(20)
+            }
+
             if showAudioSubSheet {
                 GeometryReader { geo in
                     let isPortrait = geo.size.height > geo.size.width
@@ -649,6 +679,7 @@ struct PlayerScreen: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showPlaylist)
+        .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showTelepartySidebar)
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showAudioSubSheet)
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showAspectSheet)
         .sheet(isPresented: $searchSubtitle) {
@@ -739,7 +770,9 @@ struct PlayerScreen: View {
         .onAppear {
             AppDelegate.orientationLock = [.portrait, .landscapeLeft, .landscapeRight]
             playback.attachParty()
-            playback.start(item.url)
+            if playback.currentURL != item.url {
+                playback.start(item.url)
+            }
             scheduleControlsAutoHide()
         }
         .task {
@@ -757,10 +790,12 @@ struct PlayerScreen: View {
             requestOrientation(landscape: false)
             hideControlsWorkItem?.cancel()
             hudWorkItem?.cancel()
-            playback.stop()
-            party.snapshot = nil
-            party.applyPlayback = nil
-            party.playerMedia = nil
+            if !party.active {
+                playback.stop()
+                party.snapshot = nil
+                party.applyPlayback = nil
+                party.playerMedia = nil
+            }
         }
         .onChange(of: scenePhase) { phase in
             if phase != .active {
@@ -783,7 +818,6 @@ struct PlayerScreen: View {
                 playback.start(next.url)
             }
         }
-        .sheet(isPresented: $showTeleparty) { TelepartyScreen() }
         .onReceive(party.$requestedMedia) { media in
             guard let media, media.url != (currentItem ?? item).url else { return }
             currentItem = media
@@ -793,9 +827,6 @@ struct PlayerScreen: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            Button { showTeleparty = true } label: {
-                Image(systemName: party.active ? "person.2.fill" : "person.2")
-            }
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 19, weight: .regular))
@@ -836,6 +867,22 @@ struct PlayerScreen: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Playlist")
+
+                Button {
+                    hideControlsWorkItem?.cancel()
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                        showTelepartySidebar.toggle()
+                    }
+                } label: {
+                    let isPartyActive = party.active || party.connecting
+                    Image(systemName: isPartyActive ? "person.2.fill" : "person.2")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(isPartyActive ? Color.green : Color.white)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Teleparty")
             }
         }
         .foregroundStyle(.white)
@@ -1075,7 +1122,7 @@ struct PlayerScreen: View {
 
     private func scheduleControlsAutoHide() {
         hideControlsWorkItem?.cancel()
-        let anySheetOpen = showPlaylist || showAudioSubSheet || showAspectSheet || showMoreSheet || searchSubtitle || importSubtitle
+        let anySheetOpen = showPlaylist || showTelepartySidebar || showAudioSubSheet || showAspectSheet || showMoreSheet || searchSubtitle || importSubtitle
         guard playback.playing, !scrubbing, !locked, !anySheetOpen else { return }
         let item = DispatchWorkItem {
             withAnimation(.easeInOut(duration: 0.25)) {
@@ -1136,7 +1183,18 @@ struct PlayerScreen: View {
     }
 }
 
-private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
+final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
+    static let shared = Playback()
+    // VLC retains its rendering target while the full-screen SwiftUI host is recreated.
+    // Moving this same view avoids replacing an active video output on mini-player resume.
+    let videoView: UIView = {
+        let view = UIView()
+        view.backgroundColor = .black
+        view.clipsToBounds = true
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        return view
+    }()
+    var currentURL: URL? { url }
     private var applyingParty = false
     private var milliseconds: Double { Double(player.time.intValue) }
     private var totalMilliseconds: Double {
@@ -1356,15 +1414,25 @@ private struct VLCVideoSurface: UIViewRepresentable {
         view.contentMode = .scaleAspectFit
         view.clipsToBounds = true
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        playback.player.drawable = view
+        playback.videoView.removeFromSuperview()
+        playback.videoView.frame = view.bounds
+        view.addSubview(playback.videoView)
+        if (playback.player.drawable as? UIView) !== playback.videoView {
+            playback.player.drawable = playback.videoView
+        }
         return view
     }
 
     func updateUIView(_ view: UIView, context: Context) {}
 
     static func dismantleUIView(_ view: UIView, coordinator: Playback) {
-        coordinator.stop()
-        coordinator.player.drawable = nil
+        // A previous host can be dismantled after the next host has already mounted.
+        guard coordinator.videoView.superview === view else { return }
+        coordinator.videoView.removeFromSuperview()
+        if !TelepartySession.shared.active {
+            coordinator.stop()
+            coordinator.player.drawable = nil
+        }
     }
 }
 
