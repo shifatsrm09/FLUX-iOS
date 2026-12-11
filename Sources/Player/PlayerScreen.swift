@@ -273,6 +273,7 @@ struct PlayerScreen: View {
 
             if showPlaylist {
                 GeometryReader { geo in
+                    let isPortrait = geo.size.height > geo.size.width
                     ZStack(alignment: .trailing) {
                         Color.black.opacity(0.45)
                             .ignoresSafeArea()
@@ -298,12 +299,14 @@ struct PlayerScreen: View {
                                     Image(systemName: "xmark")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.white.opacity(0.85))
-                                        .frame(width: 30, height: 30)
+                                        .frame(width: 36, height: 36)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
+                            .padding(.top, isPortrait ? 8 : 12)
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
+                            .padding(.bottom, 12)
                             .background(Color.white.opacity(0.06))
 
                             Divider().background(Color.white.opacity(0.12))
@@ -344,20 +347,21 @@ struct PlayerScreen: View {
                                 }
                                 .padding(.vertical, 6)
                             }
+                            .padding(.bottom, geo.safeAreaInsets.bottom)
                         }
-                        .frame(width: geo.size.width * 0.5)
+                        .frame(width: geo.size.width * (isPortrait ? 0.75 : 0.5))
                         .frame(maxHeight: .infinity)
-                        .background(.ultraThinMaterial)
-                        .background(Color.black.opacity(0.75))
+                        .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
+                        .background(Color.black.opacity(0.75), ignoresSafeAreaEdges: .all)
                         .transition(.move(edge: .trailing))
                     }
                 }
-                .ignoresSafeArea()
                 .zIndex(20)
             }
             if showAudioSubSheet {
                 GeometryReader { geo in
-                    ZStack(alignment: .leading) {
+                    let isPortrait = geo.size.height > geo.size.width
+                    ZStack(alignment: isPortrait ? .bottom : .leading) {
                         Color.black.opacity(0.45)
                             .ignoresSafeArea()
                             .onTapGesture {
@@ -382,7 +386,8 @@ struct PlayerScreen: View {
                                     Image(systemName: "xmark")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.white.opacity(0.85))
-                                        .frame(width: 30, height: 30)
+                                        .frame(width: 36, height: 36)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -395,12 +400,70 @@ struct PlayerScreen: View {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 14) {
                                     if !playback.audioTracks.isEmpty {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text("AUDIO")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(.white.opacity(0.6))
-                                                .padding(.horizontal, 14)
-                                            ForEach(Array(playback.audioTracks.enumerated()), id: \.offset) { entry in
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Label("AUDIO TRACKS", systemImage: "speaker.wave.2")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(.white.opacity(0.7))
+                                            VStack(spacing: 2) {
+                                                ForEach(Array(playback.audioTracks.enumerated()), id: \.offset) { entry in
+                                                    Button {
+                                                        entry.element.isSelectedExclusively = true
+                                                        playback.refresh()
+                                                    } label: {
+                                                        HStack {
+                                                            Text(entry.element.trackName)
+                                                                .font(.subheadline)
+                                                                .foregroundStyle(entry.element.isSelected ? vlcOrange : .white)
+                                                                .lineLimit(2)
+                                                                .multilineTextAlignment(.leading)
+                                                            Spacer()
+                                                            if entry.element.isSelected {
+                                                                Image(systemName: "checkmark")
+                                                                    .font(.caption.weight(.bold))
+                                                                    .foregroundStyle(vlcOrange)
+                                                            }
+                                                        }
+                                                        .padding(.horizontal, 12)
+                                                        .padding(.vertical, 9)
+                                                        .background(entry.element.isSelected ? vlcOrange.opacity(0.16) : Color.clear)
+                                                        .contentShape(Rectangle())
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                }
+                                            }
+                                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                                        }
+                                    }
+
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Label("SUBTITLE TRACKS", systemImage: "captions.bubble")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(.white.opacity(0.7))
+                                        let subOff = playback.subtitleTracks.allSatisfy { !$0.isSelected }
+                                        VStack(spacing: 2) {
+                                            Button {
+                                                playback.player.deselectAllTextTracks()
+                                                playback.refresh()
+                                            } label: {
+                                                HStack {
+                                                    Text("Off")
+                                                        .font(.subheadline)
+                                                        .foregroundStyle(subOff ? vlcOrange : .white)
+                                                    Spacer()
+                                                    if subOff {
+                                                        Image(systemName: "checkmark")
+                                                            .font(.caption.weight(.bold))
+                                                            .foregroundStyle(vlcOrange)
+                                                    }
+                                                }
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 9)
+                                                .background(subOff ? vlcOrange.opacity(0.16) : Color.clear)
+                                                .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+
+                                            ForEach(Array(playback.subtitleTracks.enumerated()), id: \.offset) { entry in
                                                 Button {
                                                     entry.element.isSelectedExclusively = true
                                                     playback.refresh()
@@ -418,126 +481,167 @@ struct PlayerScreen: View {
                                                                 .foregroundStyle(vlcOrange)
                                                         }
                                                     }
-                                                    .padding(.horizontal, 14)
-                                                    .padding(.vertical, 8)
-                                                    .background(entry.element.isSelected ? vlcOrange.opacity(0.14) : Color.clear)
+                                                    .padding(.horizontal, 12)
+                                                    .padding(.vertical, 9)
+                                                    .background(entry.element.isSelected ? vlcOrange.opacity(0.16) : Color.clear)
                                                     .contentShape(Rectangle())
                                                 }
                                                 .buttonStyle(.plain)
                                             }
                                         }
+                                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                                     }
 
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text("SUBTITLES")
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Label("SUBTITLE TOOLS", systemImage: "wrench.and.screwdriver")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(.white.opacity(0.7))
+                                        VStack(spacing: 6) {
+                                            Button {
+                                                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                                    showAudioSubSheet = false
+                                                }
+                                                searchSubtitle = true
+                                            } label: {
+                                                Label("Find Subtitles", systemImage: "magnifyingglass")
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(.white)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                    .padding(.horizontal, 12)
+                                                    .padding(.vertical, 9)
+                                            }
+                                            .buttonStyle(.plain)
+
+                                            Button {
+                                                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                                    showAudioSubSheet = false
+                                                }
+                                                importSubtitle = true
+                                            } label: {
+                                                Label("Import Subtitle", systemImage: "doc.badge.plus")
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(.white)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                    .padding(.horizontal, 12)
+                                                    .padding(.vertical, 9)
+                                            }
+                                            .buttonStyle(.plain)
+
+                                            HStack(spacing: 8) {
+                                                Button("-0.5s") { playback.player.currentVideoSubTitleDelay -= 500_000 }
+                                                    .buttonStyle(.bordered)
+                                                Button("Reset") { playback.player.currentVideoSubTitleDelay = 0 }
+                                                    .buttonStyle(.bordered)
+                                                Button("+0.5s") { playback.player.currentVideoSubTitleDelay += 500_000 }
+                                                    .buttonStyle(.bordered)
+                                            }
                                             .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.white.opacity(0.6))
-                                            .padding(.horizontal, 14)
-                                        let subOff = playback.subtitleTracks.allSatisfy { !$0.isSelected }
+                                            .padding(.horizontal, 12)
+                                            .padding(.bottom, 8)
+                                        }
+                                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                            }
+                            .padding(.bottom, geo.safeAreaInsets.bottom)
+                        }
+                        .padding(.leading, isPortrait ? 0 : 16)
+                        .frame(
+                            width: isPortrait ? geo.size.width : geo.size.width * 0.5,
+                            height: isPortrait ? geo.size.height * 0.5 : geo.size.height
+                        )
+                        .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
+                        .background(Color.black.opacity(0.75), ignoresSafeAreaEdges: .all)
+                        .transition(.move(edge: isPortrait ? .bottom : .leading))
+                    }
+                }
+                .zIndex(20)
+            }
+
+            if showAspectSheet {
+                GeometryReader { geo in
+                    let isPortrait = geo.size.height > geo.size.width
+                    ZStack(alignment: isPortrait ? .bottom : .trailing) {
+                        Color.black.opacity(0.45)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                    showAspectSheet = false
+                                }
+                                scheduleControlsAutoHide()
+                            }
+
+                        VStack(spacing: 0) {
+                            HStack {
+                                Text("Aspect Ratio")
+                                    .font(.headline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Button {
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                        showAspectSheet = false
+                                    }
+                                    scheduleControlsAutoHide()
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white.opacity(0.85))
+                                        .frame(width: 36, height: 36)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .background(Color.white.opacity(0.06))
+
+                            Divider().background(Color.white.opacity(0.12))
+
+                            ScrollView {
+                                LazyVStack(spacing: 2) {
+                                    ForEach(VLCAspectOption.allCases) { option in
+                                        let isSelected = aspectOption == option
                                         Button {
-                                            playback.player.deselectAllTextTracks()
-                                            playback.refresh()
+                                            aspectOption = option
+                                            option.apply(to: playback.player)
+                                            showCenterHUD(option.rawValue)
+                                            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                                showAspectSheet = false
+                                            }
+                                            scheduleControlsAutoHide()
                                         } label: {
                                             HStack {
-                                                Text("Off")
+                                                Text(option.rawValue)
                                                     .font(.subheadline)
-                                                    .foregroundStyle(subOff ? vlcOrange : .white)
+                                                    .foregroundStyle(isSelected ? vlcOrange : .white)
                                                 Spacer()
-                                                if subOff {
+                                                if isSelected {
                                                     Image(systemName: "checkmark")
                                                         .font(.caption.weight(.bold))
                                                         .foregroundStyle(vlcOrange)
                                                 }
                                             }
                                             .padding(.horizontal, 14)
-                                            .padding(.vertical, 8)
-                                            .background(subOff ? vlcOrange.opacity(0.14) : Color.clear)
+                                            .padding(.vertical, 10)
+                                            .background(isSelected ? vlcOrange.opacity(0.14) : Color.clear)
                                             .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
-
-                                        ForEach(Array(playback.subtitleTracks.enumerated()), id: \.offset) { entry in
-                                            Button {
-                                                entry.element.isSelectedExclusively = true
-                                                playback.refresh()
-                                            } label: {
-                                                HStack {
-                                                    Text(entry.element.trackName)
-                                                        .font(.subheadline)
-                                                        .foregroundStyle(entry.element.isSelected ? vlcOrange : .white)
-                                                        .lineLimit(2)
-                                                        .multilineTextAlignment(.leading)
-                                                    Spacer()
-                                                    if entry.element.isSelected {
-                                                        Image(systemName: "checkmark")
-                                                            .font(.caption.weight(.bold))
-                                                            .foregroundStyle(vlcOrange)
-                                                    }
-                                                }
-                                                .padding(.horizontal, 14)
-                                                .padding(.vertical, 8)
-                                                .background(entry.element.isSelected ? vlcOrange.opacity(0.14) : Color.clear)
-                                                .contentShape(Rectangle())
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                    }
-
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Text("TOOLS")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.white.opacity(0.6))
-                                            .padding(.horizontal, 14)
-                                        Button {
-                                            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
-                                                showAudioSubSheet = false
-                                            }
-                                            searchSubtitle = true
-                                        } label: {
-                                            Label("Find Subtitles", systemImage: "magnifyingglass")
-                                                .font(.subheadline)
-                                                .foregroundStyle(.white)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .padding(.horizontal, 14)
-                                                .padding(.vertical, 8)
-                                        }
-                                        .buttonStyle(.plain)
-
-                                        Button {
-                                            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
-                                                showAudioSubSheet = false
-                                            }
-                                            importSubtitle = true
-                                        } label: {
-                                            Label("Import Subtitle", systemImage: "doc.badge.plus")
-                                                .font(.subheadline)
-                                                .foregroundStyle(.white)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .padding(.horizontal, 14)
-                                                .padding(.vertical, 8)
-                                        }
-                                        .buttonStyle(.plain)
-
-                                        HStack(spacing: 6) {
-                                            Button("-0.5s") { playback.player.currentVideoSubTitleDelay -= 500_000 }
-                                                .buttonStyle(.bordered)
-                                            Button("Reset") { playback.player.currentVideoSubTitleDelay = 0 }
-                                                .buttonStyle(.bordered)
-                                            Button("+0.5s") { playback.player.currentVideoSubTitleDelay += 500_000 }
-                                                .buttonStyle(.bordered)
-                                        }
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 14)
                                     }
                                 }
-                                .padding(.vertical, 10)
+                                .padding(.vertical, 6)
                             }
+                            .padding(.bottom, geo.safeAreaInsets.bottom)
                         }
-                        .frame(width: geo.size.width * 0.5)
-                        .frame(maxHeight: .infinity)
+                        .frame(
+                            width: isPortrait ? geo.size.width : geo.size.width * 0.5,
+                            height: isPortrait ? geo.size.height * 0.5 : geo.size.height
+                        )
                         .background(.ultraThinMaterial)
                         .background(Color.black.opacity(0.75))
-                        .transition(.move(edge: .leading))
+                        .transition(.move(edge: isPortrait ? .bottom : .trailing))
                     }
                 }
                 .ignoresSafeArea()
@@ -546,45 +650,13 @@ struct PlayerScreen: View {
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showPlaylist)
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showAudioSubSheet)
+        .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showAspectSheet)
         .sheet(isPresented: $searchSubtitle) {
             SubtitleSearchScreen(title: (currentItem ?? item).title) { url in
                 if playback.player.addPlaybackSlave(url, type: .subtitle, enforce: true) != 0 {
                     subtitleError = "Couldn’t load the downloaded subtitle."
                 }
             }
-        }
-        .sheet(isPresented: $showAspectSheet, onDismiss: { scheduleControlsAutoHide() }) {
-            NavigationStack {
-                List {
-                    ForEach(VLCAspectOption.allCases) { option in
-                        Button {
-                            aspectOption = option
-                            option.apply(to: playback.player)
-                            showCenterHUD(option.rawValue)
-                            showAspectSheet = false
-                        } label: {
-                            HStack {
-                                Text(option.rawValue)
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                if aspectOption == option {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(vlcOrange)
-                                }
-                            }
-                        }
-                    }
-                }
-                .navigationTitle("Aspect Ratio")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { showAspectSheet = false }
-                    }
-                }
-            }
-            .presentationDetents([.medium])
-            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showMoreSheet, onDismiss: { scheduleControlsAutoHide() }) {
             NavigationStack {
@@ -910,9 +982,11 @@ struct PlayerScreen: View {
                             }
                             scheduleControlsAutoHide()
                         }
-                        .onLongPressGesture(minimumDuration: 0.35) {
+                        .onLongPressGesture(minimumDuration: 0.3) {
                             hideControlsWorkItem?.cancel()
-                            showAspectSheet = true
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                showAspectSheet = true
+                            }
                         }
                         .accessibilityLabel("Aspect ratio")
                         .accessibilityHint("Tap to cycle aspect ratio, hold for all options")
