@@ -25,9 +25,7 @@ struct HomeView: View {
         TabView {
             NavigationStack {
                 List {
-                    Picker("Media server", selection: $serverName) {
-                        ForEach(MediaServer.allCases) { Text($0.rawValue).tag($0.rawValue) }
-                    }
+                    SearchServerPicker(serverName: $serverName, hasQuery: !query.isEmpty)
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         if !continueWatching.isEmpty {
                             Section("Continue Watching") {
@@ -43,6 +41,7 @@ struct HomeView: View {
                                     }
                                     .padding(.vertical, 4)
                                 }
+                                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                                 .listRowBackground(Color.clear)
                                 .listRowSeparator(.hidden)
                             }
@@ -221,6 +220,20 @@ struct HomeView: View {
 
     private func encode(_ items: [MediaItem]) -> Data {
         (try? JSONEncoder().encode(items)) ?? Data()
+    }
+}
+
+private struct SearchServerPicker: View {
+    @Environment(\.isSearching) private var isSearching
+    @Binding var serverName: String
+    let hasQuery: Bool
+
+    var body: some View {
+        if isSearching || hasQuery {
+            Picker("Media server", selection: $serverName) {
+                ForEach(MediaServer.allCases) { Text($0.rawValue).tag($0.rawValue) }
+            }
+        }
     }
 }
 
