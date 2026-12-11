@@ -471,6 +471,7 @@ struct PlayerScreen: View {
         .foregroundStyle(.white)
         .statusBarHidden(!showControls)
         .onAppear {
+            AppDelegate.orientationLock = [.portrait, .landscapeLeft, .landscapeRight]
             playback.attachParty()
             playback.start(item.url)
             scheduleControlsAutoHide()
@@ -486,6 +487,8 @@ struct PlayerScreen: View {
             }
         }
         .onDisappear {
+            AppDelegate.orientationLock = .portrait
+            requestOrientation(landscape: false)
             hideControlsWorkItem?.cancel()
             hudWorkItem?.cancel()
             playback.stop()
