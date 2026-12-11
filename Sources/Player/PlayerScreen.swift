@@ -104,6 +104,7 @@ struct PlayerScreen: View {
                 },
                 onVolumeDrag: { value in
                     volume = value
+                    playback.setSoftwareVolumeBoost(value)
                     flashSideHUD(isBrightness: false)
                 }
             )
@@ -236,9 +237,11 @@ struct PlayerScreen: View {
                                 get: { volume },
                                 set: {
                                     volume = $0
+                                    playback.setSoftwareVolumeBoost($0)
                                     scheduleControlsAutoHide()
                                 }
-                            )
+                            ),
+                            maxValue: 2.0
                         )
                     } else {
                         Spacer().frame(width: 28)
@@ -1139,6 +1142,12 @@ private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate
         lastPosition = value
     }
 
+    func setSoftwareVolumeBoost(_ level: Double) {
+        // 0...1 uses iOS system volume; 1...2 boosts VLC software gain (100...200%).
+        let vlcVolume = level > 1.0 ? Int32((min(level, 2.0) * 100.0).rounded()) : 100
+        player.audio?.volume = vlcVolume
+    }
+
     func refresh() {
         guard url != nil else { return }
         let state = player.state
@@ -1351,8 +1360,9 @@ private struct VLCGestureSurface: UIViewRepresentable {
             case .changed:
                 let translation = gesture.translation(in: view)
                 let height = max(view.bounds.height * 0.55, 160)
-                let delta = -Double(translation.y / height)
-                let updated = min(max(panStartValue + delta, 0), 1)
+                let range = panIsLeft ? 1.0 : 2.0
+                let delta = -Double(translation.y / height) * range
+                let updated = min(max(panStartValue + delta, 0), range)
                 if panIsLeft {
                     parent.onBrightnessDrag(updated)
                 } else {
@@ -1417,22 +1427,30 @@ private struct VLCScrubber: View {
 private struct VLCVerticalBar: View {
     let icon: String
     @Binding var value: Double
+    var maxValue: Double = 1.0
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 8) {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.white)
+            if maxValue > 1.0 {
+                Text("\(Int((min(max(value, 0), maxValue) * 100).rounded()))%")
+                    .font(.system(size: 10, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(value > 1.0 ? vlcOrange : .white.opacity(0.85))
+            }
             GeometryReader { geo in
                 let height = max(geo.size.height, 1)
-                let clamped = min(max(value, 0), 1)
+                let clamped = min(max(value, 0), maxValue)
+                let normalized = clamped / maxValue
                 ZStack(alignment: .bottom) {
                     Capsule()
                         .fill(Color.white.opacity(0.28))
                         .frame(width: 3)
                     Capsule()
-                        .fill(.white)
-                        .frame(width: 3, height: height * clamped)
+                        .fill(value > 1.0 ? vlcOrange : .white)
+                        .frame(width: 3, height: height * normalized)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -1440,7 +1458,7 @@ private struct VLCVerticalBar: View {
                     DragGesture(minimumDistance: 0)
                         .onChanged { drag in
                             let progress = 1.0 - Double(drag.location.y / height)
-                            value = min(max(progress, 0), 1)
+                            value = min(max(progress * maxValue, 0), maxValue)
                         }
                 )
             }
