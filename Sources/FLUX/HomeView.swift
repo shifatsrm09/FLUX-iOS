@@ -53,14 +53,7 @@ struct HomeView: View {
                         }
                         categories(server.rawValue, server.categories, kind: server.kind)
                     } else {
-                        Section("Top Picks") {
-                            let matches = Catalog.picks(for: server).filter { $0.title.localizedCaseInsensitiveContains(query) }
-                            if matches.isEmpty { Text("No matching Top Picks").foregroundStyle(.secondary) }
-                            rows(matches)
-                        }
-                        NavigationLink("Search " + server.rawValue) {
-                            SearchScreen(query: query, server: server, play: play, actions: actions)
-                        }
+                        SearchResultsView(query: query, server: server, play: play, actions: actions)
                     }
                 }
                 .navigationTitle("FLUX")

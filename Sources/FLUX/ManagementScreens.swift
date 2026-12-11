@@ -126,19 +126,26 @@ struct SearchScreen: View {
     let server: MediaServer
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
+    var body: some View {
+        List {
+            SearchResultsView(query: query, server: server, play: play, actions: actions)
+        }
+        .navigationTitle(query)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct SearchResultsView: View {
+    let query: String
+    let server: MediaServer
+    let play: (MediaItem) -> Void
+    let actions: (MediaItem) -> AnyView
     @State private var items: [MediaItem] = []
     @State private var loading = true
     @State private var message: String?
-    @State private var categoryID = ""
 
     var body: some View {
-        List {
-            if server == .dhaka {
-                Picker("Search category", selection: $categoryID) {
-                    Text("All categories").tag("")
-                    ForEach(server.categories) { Text($0.name).tag($0.id) }
-                }
-            }
+        Section {
             if loading { ProgressView("Searching " + server.rawValue) }
             if let message {
                 Text(message).foregroundStyle(.secondary)
@@ -147,19 +154,26 @@ struct SearchScreen: View {
             if !loading && items.isEmpty && message == nil { Text("No matching titles") }
             ForEach(items) { MediaRow(item: $0, play: play, actions: actions) }
         }
-        .navigationTitle(query)
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: categoryID) { await search() }
+        .task(id: query + server.rawValue) {
+            // Match desktop behavior: wait briefly for the user to finish typing,
+            // then run one cancellable search for the complete query.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await search()
+        }
     }
 
     private func search() async {
         loading = true
         message = nil
         items = []
-        defer { loading = false }
+        defer { if !Task.isCancelled { loading = false } }
         do {
-            items = try await Catalog.search(query, server: server, category: server.categories.first { $0.id == categoryID })
+            let results = try await Catalog.search(query, server: server, category: nil)
+            try Task.checkCancellation()
+            items = results
         } catch CatalogSearchError.partial(let results, let count) {
+            guard !Task.isCancelled else { return }
             items = results
             message = "\(count) categories could not be reached. Results from available categories are shown."
         } catch {

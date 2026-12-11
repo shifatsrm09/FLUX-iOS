@@ -35,13 +35,15 @@ extension Catalog {
     }
 
     static func h5ai(_ url: URL, query: String?) async throws -> [MediaItem] {
+        // The desktop posts each search to the category URL itself. `href`
+        // remains the encoded category path in the JSON payload.
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let key = query == nil ? "items" : "search"
-        var options: [String: Any] = ["href": url.path]
+        var options: [String: Any] = ["href": URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path]
         if let query {
-            options["pattern"] = "*" + query.split(whereSeparator: \.isWhitespace).joined(separator: "*") + "*"
+            options["pattern"] = query.trimmingCharacters(in: .whitespacesAndNewlines)
             options["ignorecase"] = true
         } else { options["what"] = 1 }
         request.httpBody = try JSONSerialization.data(withJSONObject: ["action": "get", key: options])
@@ -51,8 +53,7 @@ extension Catalog {
         return unique(entries.compactMap { entry in
             guard let href = entry["href"] as? String,
                   let target = MediaItem.webURL(href, relativeTo: url),
-                  target.host == url.host, target.path != url.path,
-                  target.path.hasPrefix(url.path.hasSuffix("/") ? url.path : url.path + "/")
+                  target.host == url.host
             else { return nil }
             let directory = entry["size"] == nil || entry["size"] is NSNull
             guard directory || videoExtensions.contains(target.pathExtension.lowercased()) else { return nil }
@@ -97,14 +98,23 @@ extension Catalog {
     static func search(_ query: String, server: MediaServer, category: Category?) async throws -> [MediaItem] {
         switch server {
         case .dhaka:
-            var results: [MediaItem] = []
-            var failures = 0
             let roots = category.map { [$0] } ?? dhaka
-            for root in roots {
-                try Task.checkCancellation()
-                do { results += try await h5ai(root.url, query: query) }
-                catch { failures += 1 }
+            let outcome = await withTaskGroup(of: Result<[MediaItem], Error>.self) { group in
+                for root in roots {
+                    group.addTask {
+                        do { return .success(try await h5ai(root.url, query: query)) }
+                        catch { return .failure(error) }
+                    }
+                }
+                var results: [MediaItem] = []
+                var failures = 0
+                for await result in group {
+                    switch result { case .success(let items): results += items; case .failure: failures += 1 }
+                }
+                return (results, failures)
             }
+            let results = outcome.0
+            let failures = outcome.1
             if failures > 0 { throw CatalogSearchError.partial(unique(results), failures) }
             return unique(results)
         case .circle:
