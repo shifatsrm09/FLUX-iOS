@@ -3,5 +3,5 @@ bundleID: com.flux.ios
 product: FLUX
 infoPath: Info.plist
 resources:
-- Sources/FLUX/Resources/flux-icon-60@2x.png
-- Sources/FLUX/Resources/flux-icon-60@3x.png
+- Sources/Resources/flux-icon-60@2x.png
+- Sources/Resources/flux-icon-60@3x.png

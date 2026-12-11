@@ -49,8 +49,10 @@ struct HomeView: View {
                         Spacer()
                         Button { showTeleparty = true } label: {
                             Image(systemName: party.active ? "person.2.fill" : "person.2")
+                                .foregroundStyle(party.active ? Color.green : Color.white)
                                 .frame(width: 36, height: 36)
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Teleparty")
                         Button {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
