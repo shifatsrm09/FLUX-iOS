@@ -267,46 +267,99 @@ struct PlayerScreen: View {
                 }
                 .padding(16)
             }
+
+            if showPlaylist {
+                GeometryReader { geo in
+                    ZStack(alignment: .trailing) {
+                        Color.black.opacity(0.45)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                    showPlaylist = false
+                                }
+                                scheduleControlsAutoHide()
+                            }
+
+                        VStack(spacing: 0) {
+                            HStack {
+                                Text("Episodes")
+                                    .font(.headline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Button {
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                        showPlaylist = false
+                                    }
+                                    scheduleControlsAutoHide()
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white.opacity(0.85))
+                                        .frame(width: 30, height: 30)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .background(Color.white.opacity(0.06))
+
+                            Divider().background(Color.white.opacity(0.12))
+
+                            ScrollView {
+                                LazyVStack(spacing: 2) {
+                                    let list = sortedEpisodes.isEmpty ? [currentItem ?? item] : sortedEpisodes
+                                    ForEach(list) { ep in
+                                        let isCurrent = ep.url == (currentItem ?? item).url
+                                        Button {
+                                            currentItem = ep
+                                            playback.start(ep.url)
+                                            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                                showPlaylist = false
+                                            }
+                                            scheduleControlsAutoHide()
+                                        } label: {
+                                            HStack(spacing: 10) {
+                                                Text(ep.title.withoutMediaExtension)
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(isCurrent ? vlcOrange : .white)
+                                                    .lineLimit(2)
+                                                    .multilineTextAlignment(.leading)
+                                                Spacer()
+                                                if isCurrent {
+                                                    Image(systemName: "speaker.wave.2.fill")
+                                                        .font(.caption.weight(.semibold))
+                                                        .foregroundStyle(vlcOrange)
+                                                }
+                                            }
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 10)
+                                            .background(isCurrent ? vlcOrange.opacity(0.14) : Color.clear)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.vertical, 6)
+                            }
+                        }
+                        .frame(width: geo.size.width * 0.5)
+                        .frame(maxHeight: .infinity)
+                        .background(.ultraThinMaterial)
+                        .background(Color.black.opacity(0.75))
+                        .transition(.move(edge: .trailing))
+                    }
+                }
+                .ignoresSafeArea()
+                .zIndex(20)
+            }
         }
+        .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showPlaylist)
         .sheet(isPresented: $searchSubtitle) {
             SubtitleSearchScreen(title: (currentItem ?? item).title) { url in
                 if playback.player.addPlaybackSlave(url, type: .subtitle, enforce: true) != 0 {
                     subtitleError = "Couldn’t load the downloaded subtitle."
                 }
             }
-        }
-        .sheet(isPresented: $showPlaylist) {
-            NavigationStack {
-                List {
-                    let list = sortedEpisodes.isEmpty ? [currentItem ?? item] : sortedEpisodes
-                    ForEach(list) { ep in
-                        Button {
-                            currentItem = ep
-                            playback.start(ep.url)
-                            showPlaylist = false
-                        } label: {
-                            HStack {
-                                Text(ep.title)
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                if ep.url == (currentItem ?? item).url {
-                                    Image(systemName: "speaker.wave.2.fill")
-                                        .foregroundStyle(vlcOrange)
-                                }
-                            }
-                        }
-                    }
-                }
-                .navigationTitle("Playlist")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { showPlaylist = false }
-                    }
-                }
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showAudioSubSheet, onDismiss: { scheduleControlsAutoHide() }) {
             NavigationStack {
@@ -559,22 +612,15 @@ struct PlayerScreen: View {
                 .accessibilityLabel("Rotate screen")
 
                 Button {
-                    showPlaylist = true
-                    scheduleControlsAutoHide()
+                    hideControlsWorkItem?.cancel()
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                        showPlaylist.toggle()
+                    }
                 } label: {
                     VLCPlaylistIcon()
                         .frame(width: 28, height: 28)
                 }
                 .accessibilityLabel("Playlist")
-
-                ZStack {
-                    VLCCastIcon()
-                        .allowsHitTesting(false)
-                    VLCAirPlayButton()
-                        .opacity(0.02)
-                }
-                .frame(width: 28, height: 28)
-                .accessibilityLabel("AirPlay")
             }
         }
         .foregroundStyle(.white)
