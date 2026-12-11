@@ -42,6 +42,8 @@ enum VLCAspectOption: String, CaseIterable, Identifiable {
 }
 
 struct PlayerScreen: View {
+    @ObservedObject private var party = TelepartySession.shared
+    @State private var showTeleparty = false
     let item: MediaItem
     @State private var episodes: [MediaItem] = []
     @State private var currentItem: MediaItem?
@@ -394,6 +396,10 @@ struct PlayerScreen: View {
             NavigationStack {
                 List {
                     Section("Playback Speed") {
+                        if party.active {
+                            Text("Teleparty keeps playback at 1× for everyone.")
+                                .foregroundStyle(.secondary)
+                        }
                         ForEach([Float(0.25), 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in
                             Button {
                                 speed = rate
@@ -410,6 +416,7 @@ struct PlayerScreen: View {
                                     }
                                 }
                             }
+                            .disabled(party.active)
                         }
                     }
                     Section("Seek") {
@@ -464,6 +471,7 @@ struct PlayerScreen: View {
         .foregroundStyle(.white)
         .statusBarHidden(!showControls)
         .onAppear {
+            playback.attachParty()
             playback.start(item.url)
             scheduleControlsAutoHide()
         }
@@ -481,25 +489,39 @@ struct PlayerScreen: View {
             hideControlsWorkItem?.cancel()
             hudWorkItem?.cancel()
             playback.stop()
+            party.snapshot = nil
+            party.applyPlayback = nil
+            party.playerMedia = nil
         }
         .onChange(of: scenePhase) { phase in
             if phase != .active {
                 playback.pause()
                 showControls = true
+            } else {
+                party.resumeConnection()
             }
         }
         .onReceive(clock) { _ in
             playback.refresh()
-            if playback.playing { playback.player.rate = speed }
-            if autoplayNext && playback.finished, let next = nextEpisode {
+            if playback.playing { playback.player.rate = party.active ? 1 : speed }
+            if autoplayNext && (!party.active || party.isHost) && playback.finished, let next = nextEpisode {
                 currentItem = next
                 playback.start(next.url)
             }
+        }
+        .sheet(isPresented: $showTeleparty) { TelepartyScreen() }
+        .onReceive(party.$requestedMedia) { media in
+            guard let media, media.url != (currentItem ?? item).url else { return }
+            currentItem = media
+            playback.start(media.url)
         }
     }
 
     private var topBar: some View {
         HStack(spacing: 12) {
+            Button { showTeleparty = true } label: {
+                Image(systemName: party.active ? "person.2.fill" : "person.2")
+            }
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 19, weight: .regular))
@@ -814,6 +836,28 @@ struct PlayerScreen: View {
 }
 
 private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
+    private var applyingParty = false
+    private var milliseconds: Double { Double(player.time.intValue) }
+    private var totalMilliseconds: Double {
+        position > 0.0001 ? milliseconds / position : 0
+    }
+    func attachParty() {
+        TelepartySession.shared.snapshot = { [weak self] in
+            guard let self else { return (0, 0, false) }
+            return (self.milliseconds, self.totalMilliseconds, self.player.isPlaying)
+        }
+        TelepartySession.shared.applyPlayback = { [weak self] time, playing in
+            guard let self, self.player.isSeekable else { return }
+            self.applyingParty = true
+            self.player.time = VLCTime(int: Int32(min(Double(Int32.max), max(0, time))))
+            if playing { self.player.play() } else { self.player.pause() }
+            self.applyingParty = false
+        }
+    }
+    private func partyControl(_ name: String, time: Double? = nil, playing: Bool? = nil) {
+        guard !applyingParty else { return }
+        TelepartySession.shared.localControl(name, position: time ?? milliseconds, playing: playing ?? player.isPlaying)
+    }
     let player = VLCMediaPlayer()
     @Published private(set) var loading = true
     @Published private(set) var failed = false
@@ -844,7 +888,7 @@ private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate
         if previousIdleTimer == nil { previousIdleTimer = UIApplication.shared.isIdleTimerDisabled }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
-        pendingPosition = savedPosition(for: url)
+        pendingPosition = TelepartySession.shared.active ? 0 : savedPosition(for: url)
         lastPosition = pendingPosition
         position = pendingPosition
         bufferProgress = 1
@@ -856,9 +900,11 @@ private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate
         loading = true
         player.media = VLCMedia(url: url)
         player.play()
+        TelepartySession.shared.opened(MediaItem(title: url.lastPathComponent, url: url))
     }
 
     func pause() {
+        partyControl("pause", playing: false)
         player.pause()
         UIApplication.shared.isIdleTimerDisabled = previousIdleTimer ?? false
         storePosition()
@@ -871,17 +917,20 @@ private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate
             start(url)
         } else {
             player.play()
+            partyControl("play", playing: true)
         }
     }
 
     func jump(_ seconds: Double) {
         guard player.isSeekable else { return }
+        partyControl("seek", time: max(0, milliseconds + seconds * 1000))
         if seconds > 0 { player.jumpForward(seconds) }
         else { player.jumpBackward(-seconds) }
     }
 
     func seek(_ value: Double) {
         guard player.isSeekable else { return }
+        partyControl("seek", time: totalMilliseconds * value)
         player.position = value
         position = value
         lastPosition = value
@@ -924,6 +973,7 @@ private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate
             selectedDialogue = true
         }
         UIApplication.shared.isIdleTimerDisabled = playing || previousIdleTimer == true
+        TelepartySession.shared.ready(!loading && !failed && seekable)
     }
 
     func mediaPlayerBufferingChanged(_ progress: Float) {

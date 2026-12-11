@@ -2,6 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct HomeView: View {
+    @ObservedObject private var party = TelepartySession.shared
+    @State private var showTeleparty = false
     @AppStorage("bookmarkedMedia") private var bookmarkData = Data()
     @AppStorage("recentMedia") private var recentData = Data()
     @AppStorage("lastStreamAddress") private var lastAddress = ""
@@ -45,6 +47,11 @@ struct HomeView: View {
                             .font(.title2.bold())
                             .foregroundStyle(.primary)
                         Spacer()
+                        Button { showTeleparty = true } label: {
+                            Image(systemName: party.active ? "person.2.fill" : "person.2")
+                                .frame(width: 36, height: 36)
+                        }
+                        .accessibilityLabel("Teleparty")
                         Button {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                                 showSearch.toggle()
@@ -375,6 +382,12 @@ struct HomeView: View {
             catch { self.error = error.localizedDescription }
         }
         .fullScreenCover(item: $stream) { PlayerScreen(item: $0) }
+        .sheet(isPresented: $showTeleparty) { TelepartyScreen() }
+        .onReceive(party.$requestedMedia) { item in
+            guard let item, stream == nil else { return }
+            showTeleparty = false
+            stream = item
+        }
         .alert("Open Link", isPresented: $openingLink) {
             TextField("https://server/video.mkv", text: $address)
                 .keyboardType(.URL)
@@ -471,7 +484,7 @@ struct HomeView: View {
             let updated = [item] + recent.filter { $0.id != item.id }
             recentData = encode(Array(updated.prefix(30)))
         }
-        stream = offline.cachedItem(item)
+        stream = party.active ? item : offline.cachedItem(item)
         if UserDefaults.standard.bool(forKey: "viewingCache") { offline.download(item, cached: true) }
     }
 
