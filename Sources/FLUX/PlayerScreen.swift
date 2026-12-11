@@ -7,7 +7,39 @@ import MediaPlayer
 import VLCKit
 import UniformTypeIdentifiers
 
-private let vlcOrange = Color(red: 1.0, green: 0.533, blue: 0.0)
+private let vlcOrange = Color.fluxAccent
+
+enum VLCAspectOption: String, CaseIterable, Identifiable {
+    case original = "Original"
+    case bestFit = "Best Fit"
+    case fillScreen = "Fill Screen"
+    case ratio16x9 = "16:9"
+    case ratio4x3 = "4:3"
+    case ratio16x10 = "16:10"
+    case ratio221 = "2.21:1"
+    case ratio235 = "2.35:1"
+    case ratio1x1 = "1:1"
+    case ratio5x4 = "5:4"
+
+    var id: String { rawValue }
+
+    func apply(to player: VLCMediaPlayer) {
+        switch self {
+        case .original:
+            player.videoAspectRatio = nil
+            player.videoFitMode = .smaller
+        case .bestFit:
+            player.videoAspectRatio = nil
+            player.videoFitMode = .smaller
+        case .fillScreen:
+            player.videoAspectRatio = nil
+            player.videoFitMode = .larger
+        case .ratio16x9, .ratio4x3, .ratio16x10, .ratio221, .ratio235, .ratio1x1, .ratio5x4:
+            player.videoFitMode = .smaller
+            player.videoAspectRatio = rawValue
+        }
+    }
+}
 
 struct PlayerScreen: View {
     let item: MediaItem
@@ -20,10 +52,18 @@ struct PlayerScreen: View {
     @State private var locked = false
     @State private var showUnlockHint = false
     @State private var speed: Float = 1
-    @State private var videoFilled = false
+    @State private var aspectOption: VLCAspectOption = .original
     @State private var isLandscape = false
+    @State private var showRemainingTime = false
     @State private var brightness: Double = Double(UIScreen.main.brightness)
     @State private var volume: Double = Double(AVAudioSession.sharedInstance().outputVolume)
+    @State private var showBrightnessHUD = false
+    @State private var showVolumeHUD = false
+    @State private var centerHUDText: String?
+    @State private var leftSeekHUD = false
+    @State private var rightSeekHUD = false
+    @State private var hudWorkItem: DispatchWorkItem?
+    @State private var hideControlsWorkItem: DispatchWorkItem?
     @AppStorage("autoplayNext") private var autoplayNext = true
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -36,20 +76,32 @@ struct PlayerScreen: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+
             VLCVideoSurface(playback: playback)
                 .ignoresSafeArea()
-                .overlay {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if locked {
-                                withAnimation(.easeInOut(duration: 0.2)) { showUnlockHint.toggle() }
-                            } else {
-                                withAnimation(.easeInOut(duration: 0.2)) { showControls.toggle() }
-                            }
-                        }
-                        .accessibilityHidden(true)
+
+            // Native UIKit gesture layer for exact VLC touch handling:
+            // 1-finger tap (controls/unlock), 1-finger double tap left/right (-10s/+10s),
+            // 2-finger tap (play/pause), left/right vertical pan (brightness/volume).
+            VLCGestureSurface(
+                isLocked: locked,
+                brightness: $brightness,
+                volume: $volume,
+                onSingleTap: handleSingleTap,
+                onDoubleTapLeft: { handleDoubleTapSeek(-10, isLeft: true) },
+                onDoubleTapRight: { handleDoubleTapSeek(10, isLeft: false) },
+                onTwoFingerTap: handleTwoFingerTap,
+                onBrightnessDrag: { value in
+                    brightness = value
+                    UIScreen.main.brightness = CGFloat(value)
+                    flashSideHUD(isBrightness: true)
+                },
+                onVolumeDrag: { value in
+                    volume = value
+                    flashSideHUD(isBrightness: false)
                 }
+            )
+            .ignoresSafeArea()
 
             // Hidden system volume bridge so vertical volume drags update iOS output volume.
             SystemVolumeBridge(volume: $volume)
@@ -73,23 +125,63 @@ struct PlayerScreen: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
 
+            // Double-tap seek feedback indicators
+            HStack {
+                if leftSeekHUD {
+                    VStack(spacing: 4) {
+                        Image(systemName: "gobackward.10")
+                            .font(.system(size: 26, weight: .semibold))
+                        Text("-10s")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(16)
+                    .background(.black.opacity(0.5), in: Circle())
+                    .padding(.leading, 40)
+                }
+                Spacer()
+                if rightSeekHUD {
+                    VStack(spacing: 4) {
+                        Image(systemName: "goforward.10")
+                            .font(.system(size: 26, weight: .semibold))
+                        Text("+10s")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(16)
+                    .background(.black.opacity(0.5), in: Circle())
+                    .padding(.trailing, 40)
+                }
+            }
+            .allowsHitTesting(false)
+
+            if let hud = centerHUDText {
+                Text(hud)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.65), in: Capsule())
+                    .allowsHitTesting(false)
+            }
+
+            // Main VLC overlay when controls are visible
             if (showControls || playback.failed) && !locked {
                 ZStack {
-                    // Subtle top and bottom scrims matching VLC's overlay contrast.
                     VStack(spacing: 0) {
                         LinearGradient(
-                            colors: [.black.opacity(0.68), .clear],
+                            colors: [.black.opacity(0.72), .clear],
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .frame(height: 110)
+                        .frame(height: 100)
                         Spacer()
                         LinearGradient(
-                            colors: [.clear, .black.opacity(0.78)],
+                            colors: [.clear, .black.opacity(0.82)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .frame(height: 170)
+                        .frame(height: 160)
                     }
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
@@ -98,14 +190,52 @@ struct PlayerScreen: View {
                         topBar
                         Spacer()
                         if !playback.failed {
-                            sideSliders
-                            Spacer()
                             controls
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.top, 8)
+                    .padding(.bottom, 10)
                 }
+            }
+
+            // Side brightness & volume vertical bars (visible with controls OR during swipe gesture)
+            if !locked && !playback.failed {
+                HStack {
+                    if showControls || showBrightnessHUD {
+                        VLCVerticalBar(
+                            icon: "sun.max.fill",
+                            value: Binding(
+                                get: { brightness },
+                                set: {
+                                    brightness = $0
+                                    UIScreen.main.brightness = CGFloat($0)
+                                    scheduleControlsAutoHide()
+                                }
+                            )
+                        )
+                    } else {
+                        Spacer().frame(width: 28)
+                    }
+
+                    Spacer()
+
+                    if showControls || showVolumeHUD {
+                        VLCVerticalBar(
+                            icon: "speaker.wave.2.fill",
+                            value: Binding(
+                                get: { volume },
+                                set: {
+                                    volume = $0
+                                    scheduleControlsAutoHide()
+                                }
+                            )
+                        )
+                    } else {
+                        Spacer().frame(width: 28)
+                    }
+                }
+                .padding(.horizontal, 14)
             }
 
             if locked && showUnlockHint {
@@ -115,10 +245,10 @@ struct PlayerScreen: View {
                             locked = false
                             showUnlockHint = false
                             showControls = true
+                            scheduleControlsAutoHide()
                         } label: {
-                            Image(systemName: "lock.open")
-                                .font(.title3.weight(.medium))
-                                .frame(width: 44, height: 44)
+                            VLCLockIcon()
+                                .frame(width: 40, height: 40)
                                 .background(.black.opacity(0.55), in: Circle())
                         }
                         .accessibilityLabel("Unlock playback controls")
@@ -126,7 +256,7 @@ struct PlayerScreen: View {
                     }
                     Spacer()
                 }
-                .padding()
+                .padding(16)
             }
         }
         .sheet(isPresented: $searchSubtitle) {
@@ -186,7 +316,10 @@ struct PlayerScreen: View {
         } message: { Text(subtitleError ?? "") }
         .foregroundStyle(.white)
         .statusBarHidden(!showControls)
-        .onAppear { playback.start(item.url) }
+        .onAppear {
+            playback.start(item.url)
+            scheduleControlsAutoHide()
+        }
         .task {
             if let references = item.episodes {
                 episodes = references.map { MediaItem(title: $0.title, url: $0.url, detail: $0.season) }
@@ -197,7 +330,11 @@ struct PlayerScreen: View {
                 episodes = (try? await Catalog.listing(parent))?.filter { $0.kind == .video } ?? []
             }
         }
-        .onDisappear { playback.stop() }
+        .onDisappear {
+            hideControlsWorkItem?.cancel()
+            hudWorkItem?.cancel()
+            playback.stop()
+        }
         .onChange(of: scenePhase) { phase in
             if phase != .active {
                 playback.pause()
@@ -218,75 +355,70 @@ struct PlayerScreen: View {
         HStack(spacing: 12) {
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
-                    .font(.title3.weight(.medium))
-                    .frame(width: 36, height: 36)
+                    .font(.system(size: 19, weight: .regular))
+                    .frame(width: 32, height: 32)
             }
             .accessibilityLabel("Close player")
 
             Text((currentItem ?? item).title)
-                .font(.subheadline.weight(.medium))
+                .font(.system(size: 15, weight: .regular))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 14) {
+            HStack(spacing: 16) {
                 Button {
                     isLandscape.toggle()
                     requestOrientation(landscape: isLandscape)
+                    scheduleControlsAutoHide()
                 } label: {
-                    Image(systemName: "rectangle.portrait.rotate")
-                        .font(.system(size: 18, weight: .medium))
-                        .frame(width: 32, height: 32)
+                    VLCRotateIcon()
+                        .frame(width: 28, height: 28)
                 }
                 .accessibilityLabel("Rotate screen")
 
-                Button { showPlaylist = true } label: {
+                Button {
+                    showPlaylist = true
+                    scheduleControlsAutoHide()
+                } label: {
                     VLCPlaylistIcon()
-                        .frame(width: 32, height: 32)
+                        .frame(width: 28, height: 28)
                 }
                 .accessibilityLabel("Playlist")
 
-                VLCAirPlayButton()
-                    .frame(width: 32, height: 32)
-                    .accessibilityLabel("AirPlay")
+                ZStack {
+                    VLCCastIcon()
+                        .allowsHitTesting(false)
+                    VLCAirPlayButton()
+                        .opacity(0.02)
+                }
+                .frame(width: 28, height: 28)
+                .accessibilityLabel("AirPlay")
             }
         }
         .foregroundStyle(.white)
     }
 
-    private var sideSliders: some View {
-        HStack {
-            VLCVerticalBar(
-                icon: "sun.max.fill",
-                value: Binding(
-                    get: { brightness },
-                    set: {
-                        brightness = $0
-                        UIScreen.main.brightness = CGFloat($0)
-                    }
-                )
-            )
-            Spacer()
-            VLCVerticalBar(
-                icon: "speaker.wave.2.fill",
-                value: $volume
-            )
-        }
-        .padding(.horizontal, 4)
-    }
-
     private var controls: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             HStack {
                 Text(scrubbing ? Playback.formatTime(fromFraction: sliderPosition, elapsedText: playback.elapsed, currentPosition: playback.position) : playback.elapsed)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(vlcOrange)
+
                 Spacer()
-                Text(playback.durationText)
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
+
+                Button {
+                    showRemainingTime.toggle()
+                    scheduleControlsAutoHide()
+                } label: {
+                    Text(showRemainingTime ? playback.remainingText : playback.durationText)
+                        .font(.system(size: 13, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
             }
 
             VLCScrubber(
@@ -298,8 +430,10 @@ struct PlayerScreen: View {
                 onEditingChanged: { editing in
                     if editing {
                         sliderPosition = playback.position
+                        hideControlsWorkItem?.cancel()
                     } else {
                         playback.seek(sliderPosition)
+                        scheduleControlsAutoHide()
                     }
                     scrubbing = editing
                 }
@@ -307,14 +441,14 @@ struct PlayerScreen: View {
             .accessibilityLabel("Playback position")
 
             HStack {
-                HStack(spacing: 18) {
+                HStack(spacing: 20) {
                     Button {
                         locked = true
                         showUnlockHint = false
+                        hideControlsWorkItem?.cancel()
                     } label: {
-                        Image(systemName: "lock.circle")
-                            .font(.system(size: 22, weight: .regular))
-                            .frame(width: 36, height: 36)
+                        VLCLockIcon()
+                            .frame(width: 30, height: 30)
                     }
                     .accessibilityLabel("Lock playback controls")
 
@@ -338,16 +472,15 @@ struct PlayerScreen: View {
                             }
                         }
                     } label: {
-                        Image(systemName: "captions.bubble")
-                            .font(.system(size: 20, weight: .regular))
-                            .frame(width: 36, height: 36)
+                        VLCSpeechBubbleIcon()
+                            .frame(width: 30, height: 30)
                     }
                     .accessibilityLabel("Audio and subtitles")
                 }
 
                 Spacer()
 
-                HStack(spacing: 24) {
+                HStack(spacing: 26) {
                     Button {
                         if let prev = previousEpisode {
                             currentItem = prev
@@ -355,22 +488,24 @@ struct PlayerScreen: View {
                         } else {
                             playback.jump(-10)
                         }
+                        scheduleControlsAutoHide()
                     } label: {
                         Image(systemName: "backward.end.fill")
-                            .font(.system(size: 20, weight: .semibold))
-                            .frame(width: 36, height: 36)
+                            .font(.system(size: 18, weight: .semibold))
+                            .frame(width: 32, height: 32)
                     }
                     .accessibilityLabel(previousEpisode != nil ? "Previous episode" : "Back ten seconds")
 
                     Button {
                         playback.toggle()
+                        scheduleControlsAutoHide()
                     } label: {
                         ZStack {
                             Circle()
-                                .stroke(.white, lineWidth: 2)
+                                .stroke(.white, lineWidth: 1.8)
                                 .frame(width: 44, height: 44)
                             Image(systemName: playback.playing ? "pause.fill" : "play.fill")
-                                .font(.system(size: 18, weight: .bold))
+                                .font(.system(size: 16, weight: .bold))
                                 .offset(x: playback.playing ? 0 : 1)
                         }
                     }
@@ -383,33 +518,46 @@ struct PlayerScreen: View {
                         } else {
                             playback.jump(10)
                         }
+                        scheduleControlsAutoHide()
                     } label: {
                         Image(systemName: "forward.end.fill")
-                            .font(.system(size: 20, weight: .semibold))
-                            .frame(width: 36, height: 36)
+                            .font(.system(size: 18, weight: .semibold))
+                            .frame(width: 32, height: 32)
                     }
                     .accessibilityLabel(nextEpisode != nil ? "Next episode" : "Forward ten seconds")
                 }
 
                 Spacer()
 
-                HStack(spacing: 18) {
-                    Button {
-                        videoFilled.toggle()
-                        playback.player.videoFitMode = videoFilled ? .larger : .smaller
+                HStack(spacing: 20) {
+                    Menu {
+                        ForEach(VLCAspectOption.allCases) { option in
+                            Button {
+                                aspectOption = option
+                                option.apply(to: playback.player)
+                                showCenterHUD(option.rawValue)
+                                scheduleControlsAutoHide()
+                            } label: {
+                                if aspectOption == option {
+                                    Label(option.rawValue, systemImage: "checkmark")
+                                } else {
+                                    Text(option.rawValue)
+                                }
+                            }
+                        }
                     } label: {
-                        Image(systemName: videoFilled ? "rectangle.arrowtriangle.2.inward" : "rectangle.inset.filled")
-                            .font(.system(size: 20, weight: .regular))
-                            .frame(width: 36, height: 36)
+                        VLCAspectRatioIcon()
+                            .frame(width: 30, height: 30)
                     }
-                    .accessibilityLabel(videoFilled ? "Fit video" : "Fill video")
+                    .accessibilityLabel("Aspect ratio")
 
                     Menu {
-                        Menu("Speed") {
-                            ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2], id: \.self) { rate in
+                        Menu("Playback Speed") {
+                            ForEach([Float(0.25), 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4], id: \.self) { rate in
                                 Button {
                                     speed = rate
                                     playback.player.rate = rate
+                                    showCenterHUD("\(rate.formatted())×")
                                 } label: {
                                     if speed == rate {
                                         Label("\(rate.formatted())×", systemImage: "checkmark")
@@ -419,9 +567,9 @@ struct PlayerScreen: View {
                                 }
                             }
                         }
-                        Button("Back 10s") { playback.jump(-10) }
+                        Button("Jump Back 10s") { playback.jump(-10) }
                             .disabled(!playback.seekable)
-                        Button("Forward 10s") { playback.jump(10) }
+                        Button("Jump Forward 10s") { playback.jump(10) }
                             .disabled(!playback.seekable)
                         Menu("Equalizer") {
                             Button("Off") { playback.player.equalizer = nil }
@@ -431,17 +579,28 @@ struct PlayerScreen: View {
                                 }
                             }
                         }
-                        Menu("Video Size") {
-                            Button("Fit") { videoFilled = false; playback.player.videoFitMode = .smaller }
-                            Button("Fill") { videoFilled = true; playback.player.videoFitMode = .larger }
+                        Menu("Aspect Ratio") {
+                            ForEach(VLCAspectOption.allCases) { option in
+                                Button {
+                                    aspectOption = option
+                                    option.apply(to: playback.player)
+                                    showCenterHUD(option.rawValue)
+                                } label: {
+                                    if aspectOption == option {
+                                        Label(option.rawValue, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.rawValue)
+                                    }
+                                }
+                            }
                         }
                         Divider()
                         Button("Find Subtitles") { searchSubtitle = true }
                         Button("Import Subtitle") { importSubtitle = true }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 20, weight: .semibold))
-                            .frame(width: 36, height: 36)
+                            .font(.system(size: 19, weight: .semibold))
+                            .frame(width: 30, height: 30)
                     }
                     .accessibilityLabel("More playback options")
                 }
@@ -449,6 +608,82 @@ struct PlayerScreen: View {
             .foregroundStyle(.white)
             .padding(.top, 2)
         }
+    }
+
+    private func handleSingleTap() {
+        if locked {
+            withAnimation(.easeInOut(duration: 0.2)) { showUnlockHint.toggle() }
+        } else {
+            withAnimation(.easeInOut(duration: 0.2)) { showControls.toggle() }
+            if showControls {
+                scheduleControlsAutoHide()
+            } else {
+                hideControlsWorkItem?.cancel()
+            }
+        }
+    }
+
+    private func handleDoubleTapSeek(_ seconds: Double, isLeft: Bool) {
+        guard !locked, playback.seekable else { return }
+        playback.jump(seconds)
+        withAnimation(.easeOut(duration: 0.15)) {
+            if isLeft { leftSeekHUD = true } else { rightSeekHUD = true }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+            withAnimation(.easeIn(duration: 0.2)) {
+                if isLeft { leftSeekHUD = false } else { rightSeekHUD = false }
+            }
+        }
+    }
+
+    private func handleTwoFingerTap() {
+        guard !locked else { return }
+        playback.toggle()
+        showCenterHUD(playback.playing ? "Paused" : "Playing")
+    }
+
+    private func flashSideHUD(isBrightness: Bool) {
+        if isBrightness {
+            showBrightnessHUD = true
+        } else {
+            showVolumeHUD = true
+        }
+        hudWorkItem?.cancel()
+        let item = DispatchWorkItem {
+            withAnimation(.easeOut(duration: 0.2)) {
+                showBrightnessHUD = false
+                showVolumeHUD = false
+                centerHUDText = nil
+            }
+        }
+        hudWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: item)
+    }
+
+    private func showCenterHUD(_ text: String) {
+        withAnimation(.easeOut(duration: 0.16)) {
+            centerHUDText = text
+        }
+        hudWorkItem?.cancel()
+        let item = DispatchWorkItem {
+            withAnimation(.easeOut(duration: 0.2)) {
+                centerHUDText = nil
+            }
+        }
+        hudWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: item)
+    }
+
+    private func scheduleControlsAutoHide() {
+        hideControlsWorkItem?.cancel()
+        guard playback.playing, !scrubbing, !locked else { return }
+        let item = DispatchWorkItem {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                showControls = false
+            }
+        }
+        hideControlsWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: item)
     }
 
     private var sortedEpisodes: [MediaItem] {
@@ -510,6 +745,7 @@ private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published private(set) var position = 0.0
     @Published private(set) var elapsed = "0:00"
     @Published private(set) var durationText = "--:--"
+    @Published private(set) var remainingText = "--:--"
     @Published private(set) var audioTracks: [VLCMediaPlayer.Track] = []
     @Published private(set) var subtitleTracks: [VLCMediaPlayer.Track] = []
 
@@ -538,6 +774,7 @@ private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate
         openingSince = Date()
         elapsed = "0:00"
         durationText = "--:--"
+        remainingText = "--:--"
         failed = false
         loading = true
         player.media = VLCMedia(url: url)
@@ -595,7 +832,9 @@ private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate
         seekable = player.isSeekable
         elapsed = player.time.stringValue
         if position > 0.005, let elapsedSeconds = Self.parseSeconds(elapsed) {
-            durationText = Self.formatSeconds(elapsedSeconds / position)
+            let total = elapsedSeconds / position
+            durationText = Self.formatSeconds(total)
+            remainingText = "-" + Self.formatSeconds(max(0, total - elapsedSeconds))
         }
         audioTracks = player.audioTracks
         subtitleTracks = player.textTracks
@@ -672,6 +911,127 @@ private final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
 }
 
+private struct VLCVideoSurface: UIViewRepresentable {
+    let playback: Playback
+
+    func makeCoordinator() -> Playback { playback }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .black
+        playback.player.drawable = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    static func dismantleUIView(_ view: UIView, coordinator: Playback) {
+        coordinator.stop()
+        coordinator.player.drawable = nil
+    }
+}
+
+private struct VLCGestureSurface: UIViewRepresentable {
+    let isLocked: Bool
+    @Binding var brightness: Double
+    @Binding var volume: Double
+    let onSingleTap: () -> Void
+    let onDoubleTapLeft: () -> Void
+    let onDoubleTapRight: () -> Void
+    let onTwoFingerTap: () -> Void
+    let onBrightnessDrag: (Double) -> Void
+    let onVolumeDrag: (Double) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = true
+
+        let singleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSingleTap(_:)))
+        singleTap.numberOfTapsRequired = 1
+        singleTap.numberOfTouchesRequired = 1
+
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.numberOfTouchesRequired = 1
+
+        let twoFingerTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTwoFingerTap(_:)))
+        twoFingerTap.numberOfTapsRequired = 1
+        twoFingerTap.numberOfTouchesRequired = 2
+
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+
+        singleTap.require(toFail: doubleTap)
+        singleTap.require(toFail: twoFingerTap)
+
+        view.addGestureRecognizer(singleTap)
+        view.addGestureRecognizer(doubleTap)
+        view.addGestureRecognizer(twoFingerTap)
+        view.addGestureRecognizer(pan)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject {
+        var parent: VLCGestureSurface
+        private var panStartValue = 0.0
+        private var panIsLeft = true
+
+        init(parent: VLCGestureSurface) {
+            self.parent = parent
+        }
+
+        @objc func handleSingleTap(_ gesture: UITapGestureRecognizer) {
+            parent.onSingleTap()
+        }
+
+        @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+            guard !parent.isLocked, let view = gesture.view else { return }
+            let location = gesture.location(in: view)
+            if location.x < view.bounds.width * 0.5 {
+                parent.onDoubleTapLeft()
+            } else {
+                parent.onDoubleTapRight()
+            }
+        }
+
+        @objc func handleTwoFingerTap(_ gesture: UITapGestureRecognizer) {
+            guard !parent.isLocked else { return }
+            parent.onTwoFingerTap()
+        }
+
+        @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
+            guard !parent.isLocked, let view = gesture.view else { return }
+            switch gesture.state {
+            case .began:
+                let location = gesture.location(in: view)
+                panIsLeft = location.x < view.bounds.width * 0.5
+                panStartValue = panIsLeft ? parent.brightness : parent.volume
+            case .changed:
+                let translation = gesture.translation(in: view)
+                let height = max(view.bounds.height * 0.55, 160)
+                let delta = -Double(translation.y / height)
+                let updated = min(max(panStartValue + delta, 0), 1)
+                if panIsLeft {
+                    parent.onBrightnessDrag(updated)
+                } else {
+                    parent.onVolumeDrag(updated)
+                }
+            default:
+                break
+            }
+        }
+    }
+}
+
 private struct VLCScrubber: View {
     @Binding var value: Double
     let enabled: Bool
@@ -716,7 +1076,7 @@ private struct VLCScrubber: View {
                     }
             )
         }
-        .frame(height: 26)
+        .frame(height: 24)
         .opacity(enabled ? 1 : 0.45)
     }
 }
@@ -726,7 +1086,7 @@ private struct VLCVerticalBar: View {
     @Binding var value: Double
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.white)
@@ -751,7 +1111,37 @@ private struct VLCVerticalBar: View {
                         }
                 )
             }
-            .frame(width: 28, height: 130)
+            .frame(width: 28, height: 145)
+        }
+    }
+}
+
+private struct VLCRotateIcon: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 2.5)
+                .stroke(.white, lineWidth: 1.5)
+                .frame(width: 15, height: 11)
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(.white)
+                .opacity(0.001)
+            Path { path in
+                // Top-right curved arrow
+                path.move(to: CGPoint(x: 13, y: 2))
+                path.addQuadCurve(to: CGPoint(x: 19, y: 7), control: CGPoint(x: 18, y: 2))
+                path.move(to: CGPoint(x: 17, y: 5.5))
+                path.addLine(to: CGPoint(x: 19, y: 7.5))
+                path.addLine(to: CGPoint(x: 20.5, y: 5))
+                // Bottom-left curved arrow
+                path.move(to: CGPoint(x: 8, y: 18))
+                path.addQuadCurve(to: CGPoint(x: 2, y: 13), control: CGPoint(x: 3, y: 18))
+                path.move(to: CGPoint(x: 0.5, y: 15))
+                path.addLine(to: CGPoint(x: 2, y: 12.5))
+                path.addLine(to: CGPoint(x: 4, y: 14.5))
+            }
+            .stroke(.white, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+            .frame(width: 21, height: 20)
         }
     }
 }
@@ -760,9 +1150,9 @@ private struct VLCPlaylistIcon: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             VStack(alignment: .leading, spacing: 3.5) {
-                Rectangle().frame(width: 11, height: 2)
-                Rectangle().frame(width: 18, height: 2)
-                Rectangle().frame(width: 18, height: 2)
+                Rectangle().frame(width: 11, height: 1.7)
+                Rectangle().frame(width: 18, height: 1.7)
+                Rectangle().frame(width: 18, height: 1.7)
             }
             .frame(width: 18, height: 14, alignment: .bottomLeading)
             Image(systemName: "play.fill")
@@ -773,11 +1163,64 @@ private struct VLCPlaylistIcon: View {
     }
 }
 
+private struct VLCCastIcon: View {
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            RoundedRectangle(cornerRadius: 2)
+                .stroke(.white, lineWidth: 1.5)
+                .frame(width: 19, height: 14)
+            Path { path in
+                path.addArc(center: CGPoint(x: 2, y: 12), radius: 2, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+                path.addArc(center: CGPoint(x: 2, y: 12), radius: 5, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+            }
+            .stroke(.white, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+            .frame(width: 19, height: 14)
+        }
+    }
+}
+
+private struct VLCLockIcon: View {
+    var body: some View {
+        ZStack {
+            Circle()
+                .trim(from: 0.12, to: 0.92)
+                .stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .frame(width: 21, height: 21)
+                .rotationEffect(.degrees(-25))
+            Image(systemName: "lock.fill")
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(.white)
+        }
+    }
+}
+
+private struct VLCSpeechBubbleIcon: View {
+    var body: some View {
+        Image(systemName: "bubble.right")
+            .font(.system(size: 18, weight: .regular))
+            .foregroundStyle(.white)
+    }
+}
+
+private struct VLCAspectRatioIcon: View {
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            RoundedRectangle(cornerRadius: 2)
+                .stroke(.white, lineWidth: 1.5)
+                .frame(width: 20, height: 14)
+            RoundedRectangle(cornerRadius: 1)
+                .stroke(.white, lineWidth: 1.2)
+                .frame(width: 9, height: 7)
+                .padding(2)
+        }
+    }
+}
+
 private struct VLCAirPlayButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
         picker.tintColor = .white
-        picker.activeTintColor = UIColor(red: 1.0, green: 0.533, blue: 0.0, alpha: 1.0)
+        picker.activeTintColor = UIColor(red: 88 / 255, green: 101 / 255, blue: 242 / 255, alpha: 1.0)
         picker.prioritizesVideoDevices = true
         return picker
     }
@@ -802,25 +1245,5 @@ private struct SystemVolumeBridge: UIViewRepresentable {
                 slider.setValue(target, animated: false)
             }
         }
-    }
-}
-
-private struct VLCVideoSurface: UIViewRepresentable {
-    let playback: Playback
-
-    func makeCoordinator() -> Playback { playback }
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.backgroundColor = .black
-        playback.player.drawable = view
-        return view
-    }
-
-    func updateUIView(_ view: UIView, context: Context) {}
-
-    static func dismantleUIView(_ view: UIView, coordinator: Playback) {
-        coordinator.stop()
-        coordinator.player.drawable = nil
     }
 }

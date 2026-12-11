@@ -12,6 +12,9 @@ struct HomeView: View {
     @State private var openingLink = false
     @State private var address = ""
     @State private var query = ""
+    @State private var showSearch = false
+    @FocusState private var searchFocused: Bool
+    @State private var showAllTopPicks = false
     @State private var error: String?
     @StateObject private var offline = OfflineLibrary.shared
     @StateObject private var searchStore = SearchStore()
@@ -24,7 +27,62 @@ struct HomeView: View {
     var body: some View {
         TabView {
             NavigationStack {
-                List {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("FLUX")
+                            .font(.title2.bold())
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                showSearch.toggle()
+                                if showSearch {
+                                    searchFocused = true
+                                } else {
+                                    searchFocused = false
+                                    query = ""
+                                }
+                            }
+                        } label: {
+                            Image(systemName: showSearch ? "xmark" : "magnifyingglass")
+                                .font(.body.weight(.semibold))
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(showSearch ? "Close search" : "Search")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+
+                    List {
+                        if showSearch {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(.secondary)
+                            TextField("Search movies and shows", text: $query)
+                                .focused($searchFocused)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.search)
+                            if !query.isEmpty {
+                                Button {
+                                    query = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                     SearchServerPicker(serverName: $serverName, hasQuery: !query.isEmpty)
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         if !continueWatching.isEmpty {
@@ -46,46 +104,69 @@ struct HomeView: View {
                                 .listRowSeparator(.hidden)
                             }
                         }
-                        if !Catalog.picks(for: server).isEmpty {
+                        let picks = Catalog.picks(for: server)
+                        if !picks.isEmpty {
+                            let visiblePicks = showAllTopPicks ? picks : Array(picks.prefix(6))
+                            let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
                             Section("Top Picks") {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(alignment: .top, spacing: 12) {
-                                        ForEach(Catalog.picks(for: server)) { item in
+                                VStack(alignment: .leading, spacing: 10) {
+                                    LazyVGrid(columns: columns, spacing: 14) {
+                                        ForEach(visiblePicks) { item in
                                             Group {
                                                 if item.kind == .video {
-                                                    Button { play(item) } label: { PosterCard(item: item) }
+                                                    Button { play(item) } label: { PosterCard(item: item, flexible: true) }
                                                 } else {
-                                                    NavigationLink { CatalogFolder(item: item, play: play, actions: actions) } label: { PosterCard(item: item) }
+                                                    NavigationLink { CatalogFolder(item: item, play: play, actions: actions) } label: { PosterCard(item: item, flexible: true) }
                                                 }
                                             }
                                             .buttonStyle(.plain)
                                             .contextMenu { actions(item) }
                                         }
                                     }
+
+                                    if picks.count > 6 {
+                                        Button {
+                                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                                showAllTopPicks.toggle()
+                                            }
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Text(showAllTopPicks ? "Show Less" : "Show More")
+                                                Image(systemName: showAllTopPicks ? "chevron.up" : "chevron.down")
+                                            }
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(Color.fluxAccent)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(Color.fluxAccent.opacity(0.14), in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
                                 }
-                                .listRowInsets(EdgeInsets())
+                                .padding(.vertical, 4)
+                                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                                 .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
                             }
                         }
                         categories(server.rawValue, server.categories, kind: server.kind)
                     } else {
                         SearchResultsView(query: query, server: server, store: searchStore, play: play, actions: actions)
                     }
+                    }
+                    .refreshable {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            showSearch = true
+                        }
+                        searchFocused = true
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showSearch)
+                    .animation(.easeInOut(duration: 0.2), value: serverName)
                 }
-                .navigationTitle("FLUX")
-                .searchable(text: $query, prompt: "Search movies and shows")
+                .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: MediaItem.self) { item in
                     CatalogFolder(item: item, play: play, actions: actions)
-                }
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            address = lastAddress
-                            openingLink = true
-                        } label: {
-                            Label("Open Link", systemImage: "link")
-                        }
-                    }
                 }
             }
             .tabItem { Label("Browse", systemImage: "rectangle.grid.2x2") }
@@ -117,7 +198,15 @@ struct HomeView: View {
                 .navigationTitle("Library")
                 .searchable(text: $libraryQuery, prompt: "Search downloaded videos")
                 .toolbar {
-                    Button { importing = true } label: { Label("Import", systemImage: "plus") }
+                    ToolbarItemGroup(placement: .navigationBarTrailing) {
+                        Button {
+                            address = lastAddress
+                            openingLink = true
+                        } label: {
+                            Label("Open Link", systemImage: "link")
+                        }
+                        Button { importing = true } label: { Label("Import", systemImage: "plus") }
+                    }
                 }
             }
             .tabItem { Label("Library", systemImage: "film.stack") }
@@ -239,21 +328,37 @@ private struct SearchServerPicker: View {
 
 private struct PosterCard: View {
     let item: MediaItem
+    var flexible = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            AsyncImage(url: item.poster) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Rectangle().fill(.thinMaterial)
-                    .overlay(Image(systemName: "film").font(.title))
+            Group {
+                if flexible {
+                    Color.clear
+                        .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                        .overlay {
+                            posterImage
+                        }
+                        .clipped()
+                } else {
+                    posterImage
+                        .frame(width: 116, height: 174)
+                        .clipped()
+                }
             }
-            .frame(width: 116, height: 174)
-            .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 10))
             Text(item.title).font(.caption.weight(.semibold)).lineLimit(2)
         }
-        .frame(width: 116, alignment: .leading)
+        .frame(maxWidth: flexible ? .infinity : 116, alignment: .leading)
+    }
+
+    private var posterImage: some View {
+        AsyncImage(url: item.poster) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            Rectangle().fill(.thinMaterial)
+                .overlay(Image(systemName: "film").font(.title))
+        }
     }
 }
 
@@ -286,7 +391,7 @@ struct MediaRow: View {
             }
         } icon: {
             Image(systemName: item.kind == .video ? "play.rectangle" : "folder")
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Color.fluxAccent)
         }
     }
 }

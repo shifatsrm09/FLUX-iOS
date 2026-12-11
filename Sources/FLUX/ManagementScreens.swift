@@ -111,10 +111,14 @@ struct SettingsScreen: View {
         testing = true
         defer { testing = false }
         for server in MediaServer.allCases {
-            guard let url = server.categories.first?.url else { continue }
+            // Probe ICC via login.php (matching FLUX desktop) so it responds quickly instead of hanging.
+            let probeURL: URL? = server == .icc
+                ? URL(string: "http://10.16.100.244/login.php")
+                : server.categories.first?.url
+            guard let url = probeURL else { continue }
             let start = Date()
             do {
-                _ = try await Catalog.request(URLRequest(url: url, timeoutInterval: 8))
+                _ = try await Catalog.request(URLRequest(url: url, timeoutInterval: 4))
                 diagnostics[server.rawValue] = "\(Int(Date().timeIntervalSince(start) * 1000)) ms"
             } catch { diagnostics[server.rawValue] = "Unavailable" }
         }
@@ -252,9 +256,9 @@ private struct SearchCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack {
-                Rectangle().fill(folder ? Color.gray.opacity(0.22) : Color.accentColor.opacity(0.22))
+                Rectangle().fill(folder ? Color.gray.opacity(0.22) : Color.fluxAccent.opacity(0.22))
                 Image(systemName: folder ? "folder.fill" : "play.rectangle.fill")
-                    .font(.system(size: 34)).foregroundStyle(folder ? Color.secondary : Color.accentColor)
+                    .font(.system(size: 34)).foregroundStyle(folder ? Color.secondary : Color.fluxAccent)
             }
             .frame(height: 150).clipShape(RoundedRectangle(cornerRadius: 10))
             Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(3, reservesSpace: true)
