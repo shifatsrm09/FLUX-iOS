@@ -176,7 +176,7 @@ struct SearchResultsView: View {
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
     var body: some View {
-        Section {
+        Group {
             if store.loading { ProgressView("Searching " + server.rawValue) }
             if let message = store.message {
                 Text(message).foregroundStyle(.secondary)
@@ -204,29 +204,15 @@ private struct DhakaSearchCards: View {
     private var videos: [MediaItem] { items.filter { $0.kind == .video } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        Group {
         if !folders.isEmpty {
             Section {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
-                    ForEach(folders) { item in
-                        Button { selectedFolder = item } label: {
-                            SearchCard(item: item, folder: true)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu { actions(item) }
-                    }
-                }
+                cardRows(folders, folder: true)
             } header: { Label("Folders & Series", systemImage: "folder") }
         }
         if !videos.isEmpty {
             Section {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
-                    ForEach(videos) { item in
-                        Button { play(item) } label: { SearchCard(item: item, folder: false) }
-                            .buttonStyle(.plain)
-                            .contextMenu { actions(item) }
-                    }
-                }
+                cardRows(videos, folder: false)
             } header: { Label("Movies & Episodes", systemImage: "play.rectangle") }
         }
         }
@@ -234,6 +220,28 @@ private struct DhakaSearchCards: View {
             if let selectedFolder {
                 CatalogFolder(item: selectedFolder, play: play, actions: actions).id(selectedFolder.url)
             }
+        }
+    }
+
+    private func cardRows(_ entries: [MediaItem], folder: Bool) -> some View {
+        // Let List measure and recycle individual rows, rather than one enormous
+        // self-sizing cell containing a lazy grid.
+        ForEach(Array(stride(from: 0, to: entries.count, by: 2)), id: \.self) { index in
+            HStack(alignment: .top, spacing: 14) {
+                ForEach(entries[index..<min(index + 2, entries.count)]) { item in
+                    Button {
+                        if folder { selectedFolder = item } else { play(item) }
+                    } label: { SearchCard(item: item, folder: folder) }
+                    .buttonStyle(.plain)
+                    .contextMenu { actions(item) }
+                    .frame(maxWidth: .infinity)
+                }
+                if index + 1 == entries.count {
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                }
+            }
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
         }
     }
 }
@@ -249,8 +257,9 @@ private struct SearchCard: View {
                     .font(.system(size: 34)).foregroundStyle(folder ? Color.secondary : Color.accentColor)
             }
             .frame(height: 150).clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(3)
-            if let detail = item.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(3, reservesSpace: true)
+            Text(item.detail ?? (folder ? "Folder" : item.url.pathExtension.uppercased()))
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
