@@ -126,58 +126,132 @@ struct SearchScreen: View {
     let server: MediaServer
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
+    @StateObject private var store = SearchStore()
     var body: some View {
         List {
-            SearchResultsView(query: query, server: server, play: play, actions: actions)
+            SearchResultsView(query: query, server: server, store: store, play: play, actions: actions)
         }
         .navigationTitle(query)
         .navigationBarTitleDisplayMode(.inline)
     }
 }
 
+@MainActor final class SearchStore: ObservableObject {
+    @Published var items: [MediaItem] = []
+    @Published var loading = false
+    @Published var message: String?
+    private var activeKey = ""
+    private var task: Task<Void, Never>?
+
+    func search(query: String, server: MediaServer, retry: Bool = false) {
+        let key = server.rawValue + "\u{1f}" + query
+        guard retry || key != activeKey else { return }
+        activeKey = key
+        task?.cancel()
+        task = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            self.loading = true
+            self.message = nil
+            do {
+                let found = try await Catalog.search(query, server: server, category: nil)
+                guard !Task.isCancelled else { return }
+                self.items = found
+            } catch CatalogSearchError.partial(let found, let count) {
+                guard !Task.isCancelled else { return }
+                self.items = found
+                self.message = "\(count) categories could not be reached. Results from available categories are shown."
+            } catch {
+                if !Task.isCancelled { self.message = error.localizedDescription }
+            }
+            if !Task.isCancelled { self.loading = false }
+        }
+    }
+}
+
 struct SearchResultsView: View {
     let query: String
     let server: MediaServer
+    @ObservedObject var store: SearchStore
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
-    @State private var items: [MediaItem] = []
-    @State private var loading = true
-    @State private var message: String?
-
     var body: some View {
         Section {
-            if loading { ProgressView("Searching " + server.rawValue) }
-            if let message {
+            if store.loading { ProgressView("Searching " + server.rawValue) }
+            if let message = store.message {
                 Text(message).foregroundStyle(.secondary)
-                Button("Retry") { Task { await search() } }
+                Button("Retry") { store.search(query: query, server: server, retry: true) }
             }
-            if !loading && items.isEmpty && message == nil { Text("No matching titles") }
-            ForEach(items) { MediaRow(item: $0, play: play, actions: actions) }
+            if !store.loading && store.items.isEmpty && store.message == nil { Text("No matching titles") }
+            if server == .dhaka {
+                DhakaSearchCards(items: store.items, play: play, actions: actions)
+            } else {
+                ForEach(store.items) { MediaRow(item: $0, play: play, actions: actions) }
+            }
         }
         .task(id: query + server.rawValue) {
-            // Match desktop behavior: wait briefly for the user to finish typing,
-            // then run one cancellable search for the complete query.
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            await search()
+            store.search(query: query, server: server)
         }
     }
+}
 
-    private func search() async {
-        loading = true
-        message = nil
-        items = []
-        defer { if !Task.isCancelled { loading = false } }
-        do {
-            let results = try await Catalog.search(query, server: server, category: nil)
-            try Task.checkCancellation()
-            items = results
-        } catch CatalogSearchError.partial(let results, let count) {
-            guard !Task.isCancelled else { return }
-            items = results
-            message = "\(count) categories could not be reached. Results from available categories are shown."
-        } catch {
-            if !Task.isCancelled { message = error.localizedDescription }
+private struct DhakaSearchCards: View {
+    @State private var selectedFolder: MediaItem?
+    let items: [MediaItem]
+    let play: (MediaItem) -> Void
+    let actions: (MediaItem) -> AnyView
+    private var folders: [MediaItem] { items.filter { $0.kind != .video } }
+    private var videos: [MediaItem] { items.filter { $0.kind == .video } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+        if !folders.isEmpty {
+            Section {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
+                    ForEach(folders) { item in
+                        Button { selectedFolder = item } label: {
+                            SearchCard(item: item, folder: true)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu { actions(item) }
+                    }
+                }
+            } header: { Label("Folders & Series", systemImage: "folder") }
         }
+        if !videos.isEmpty {
+            Section {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
+                    ForEach(videos) { item in
+                        Button { play(item) } label: { SearchCard(item: item, folder: false) }
+                            .buttonStyle(.plain)
+                            .contextMenu { actions(item) }
+                    }
+                }
+            } header: { Label("Movies & Episodes", systemImage: "play.rectangle") }
+        }
+        }
+        .navigationDestination(isPresented: Binding(get: { selectedFolder != nil }, set: { if !$0 { selectedFolder = nil } })) {
+            if let selectedFolder {
+                CatalogFolder(item: selectedFolder, play: play, actions: actions).id(selectedFolder.url)
+            }
+        }
+    }
+}
+
+private struct SearchCard: View {
+    let item: MediaItem
+    let folder: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                Rectangle().fill(folder ? Color.gray.opacity(0.22) : Color.accentColor.opacity(0.22))
+                Image(systemName: folder ? "folder.fill" : "play.rectangle.fill")
+                    .font(.system(size: 34)).foregroundStyle(folder ? Color.secondary : Color.accentColor)
+            }
+            .frame(height: 150).clipShape(RoundedRectangle(cornerRadius: 10))
+            Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(3)
+            if let detail = item.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

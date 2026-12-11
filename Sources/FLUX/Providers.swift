@@ -55,6 +55,16 @@ extension Catalog {
                   let target = MediaItem.webURL(href, relativeTo: url),
                   target.host == url.host
             else { return nil }
+            if query == nil {
+                // h5ai includes the requested directory and other tree nodes.
+                // A folder listing must contain only its immediate children.
+                let parent = url.standardized.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                let child = target.standardized.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                let prefix = parent.isEmpty ? "" : parent + "/"
+                guard child.hasPrefix(prefix) else { return nil }
+                let relative = String(child.dropFirst(prefix.count))
+                guard !relative.isEmpty, !relative.contains("/") else { return nil }
+            }
             let directory = entry["size"] == nil || entry["size"] is NSNull
             guard directory || videoExtensions.contains(target.pathExtension.lowercased()) else { return nil }
             return MediaItem(title: target.lastPathComponent, url: target, kind: directory ? .directory : .video)

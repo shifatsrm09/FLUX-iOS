@@ -14,6 +14,7 @@ struct HomeView: View {
     @State private var query = ""
     @State private var error: String?
     @StateObject private var offline = OfflineLibrary.shared
+    @StateObject private var searchStore = SearchStore()
 
     private var server: MediaServer { MediaServer(rawValue: serverName) ?? .dhaka }
     private var bookmarks: [MediaItem] { decode(bookmarkData) }
@@ -53,7 +54,7 @@ struct HomeView: View {
                         }
                         categories(server.rawValue, server.categories, kind: server.kind)
                     } else {
-                        SearchResultsView(query: query, server: server, play: play, actions: actions)
+                        SearchResultsView(query: query, server: server, store: searchStore, play: play, actions: actions)
                     }
                 }
                 .navigationTitle("FLUX")
