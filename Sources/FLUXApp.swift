@@ -21,12 +21,16 @@ extension String {
 @main
 struct FLUXApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     var body: some Scene {
         WindowGroup {
             HomeView()
                 .preferredColorScheme(.dark)
                 .tint(.fluxAccent)
                 .accentColor(.fluxAccent)
+                .onChange(of: scenePhase) { phase in
+                    Playback.shared.applicationPhaseChanged(phase)
+                }
         }
     }
 }

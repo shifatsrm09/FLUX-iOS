@@ -72,7 +72,6 @@ struct PlayerScreen: View {
     @AppStorage("autoplayNext") private var autoplayNext = true
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ObservedObject private var playback = Playback.shared
     @State private var showControls = true
     @State private var scrubbing = false
@@ -807,11 +806,13 @@ struct PlayerScreen: View {
             }
         }
         .onDisappear {
-            AppDelegate.orientationLock = .portrait
-            requestOrientation(landscape: false)
+            if !playback.preservesBackgroundVideo {
+                AppDelegate.orientationLock = .portrait
+                requestOrientation(landscape: false)
+            }
             hideControlsWorkItem?.cancel()
             hudWorkItem?.cancel()
-            if !party.active {
+            if !party.active && !playback.preservesBackgroundVideo {
                 playback.stop()
                 party.snapshot = nil
                 party.applyPlayback = nil
@@ -819,16 +820,8 @@ struct PlayerScreen: View {
             }
         }
         .onChange(of: scenePhase) { phase in
-            if phase != .active {
-                playback.pause()
-                showControls = true
-            } else {
+            if phase == .active {
                 party.resumeConnection()
-            }
-        }
-        .onChange(of: verticalSizeClass) { _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                aspectOption.apply(to: playback.player)
             }
         }
         .onReceive(clock) { _ in
@@ -1208,13 +1201,70 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     static let shared = Playback()
     // VLC retains its rendering target while the full-screen SwiftUI host is recreated.
     // Moving this same view avoids replacing an active video output on mini-player resume.
-    let videoView: UIView = {
-        let view = UIView()
-        view.backgroundColor = .black
-        view.clipsToBounds = true
-        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        return view
-    }()
+    lazy var videoView = VLCPictureInPictureView(playback: self)
+    @Published private(set) var pictureInPictureActive = false
+    private var pictureInPictureController: (any VLCPictureInPictureWindowControlling)?
+    private(set) var pictureInPictureGeneration = UUID()
+    private var backgroundPause: DispatchWorkItem?
+    private var pipSeekCompletion: (() -> Void)?
+    private var pipSeekTimeout: DispatchWorkItem?
+
+    var preservesBackgroundVideo: Bool {
+        pictureInPictureActive || (UIApplication.shared.applicationState != .active && pictureInPictureController != nil && player.isPlaying)
+    }
+
+    func preparePictureInPicture(_ controller: any VLCPictureInPictureWindowControlling) {
+        guard currentURL != nil, AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        pictureInPictureController?.stateChangeEventHandler = nil
+        pictureInPictureController = controller
+        let generation = pictureInPictureGeneration
+        controller.stateChangeEventHandler = { [weak self] active in
+            DispatchQueue.main.async {
+                guard let self, self.pictureInPictureGeneration == generation else { return }
+                self.pictureInPictureActive = active
+                if active {
+                    self.backgroundPause?.cancel()
+                } else {
+                    self.videoView.stabilizeInlineLayout()
+                    if UIApplication.shared.applicationState == .background { self.pause() }
+                }
+            }
+        }
+        controller.invalidatePlaybackState()
+    }
+
+    func applicationPhaseChanged(_ phase: ScenePhase) {
+        backgroundPause?.cancel()
+        if phase == .active { videoView.stabilizeInlineLayout() }
+        guard phase == .background, currentURL != nil else { return }
+        storePosition()
+        // Let iOS complete automatic PiP before applying the non-PiP pause policy.
+        let generation = pictureInPictureGeneration
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.pictureInPictureGeneration == generation,
+                  UIApplication.shared.applicationState == .background, !self.pictureInPictureActive else { return }
+            self.pause()
+        }
+        backgroundPause = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    private func resetPictureInPicture() {
+        pictureInPictureGeneration = UUID()
+        backgroundPause?.cancel()
+        finishPictureInPictureSeek()
+        pictureInPictureController?.stateChangeEventHandler = nil
+        pictureInPictureController?.stopPictureInPicture()
+        pictureInPictureController = nil
+        pictureInPictureActive = false
+    }
+
+    private func finishPictureInPictureSeek() {
+        pipSeekTimeout?.cancel()
+        let completion = pipSeekCompletion
+        pipSeekCompletion = nil
+        completion?()
+    }
     var currentURL: URL? { url }
     private var applyingParty = false
     private var milliseconds: Double { Double(player.time.intValue) }
@@ -1267,6 +1317,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func start(_ url: URL) {
         if self.url != nil { storePosition() }
+        resetPictureInPicture()
         self.url = url
         finished = false
         selectedDialogue = false
@@ -1392,6 +1443,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         playing = player.isPlaying
         seekable = player.isSeekable
         updateTimeLabels()
+        if seekTarget == nil { finishPictureInPictureSeek() }
+        pictureInPictureController?.invalidatePlaybackState()
         audioTracks = player.audioTracks
         subtitleTracks = player.textTracks
         if !selectedDialogue, UserDefaults.standard.object(forKey: "preferDialogue") as? Bool ?? true,
@@ -1429,6 +1482,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func stop() {
         guard url != nil else { return }
+        resetPictureInPicture()
         storePosition()
         url = nil
         seekTarget = nil
@@ -1489,20 +1543,35 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 }
 
+extension Playback: VLCPictureInPictureMediaControlling {
+    func play() {
+        guard currentURL != nil else { return }
+        if !player.isPlaying { toggle() }
+    }
+
+    func seek(by offset: Int64, completion: (() -> Void)!) {
+        finishPictureInPictureSeek()
+        guard player.isSeekable, durationMilliseconds > 0 else { completion?(); return }
+        seek((milliseconds + Double(offset)) / durationMilliseconds)
+        pipSeekCompletion = completion
+        let timeout = DispatchWorkItem { [weak self] in self?.finishPictureInPictureSeek() }
+        pipSeekTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
+    }
+
+    func mediaLength() -> Int64 { Int64(max(0, durationMilliseconds)) }
+    func mediaTime() -> Int64 { Int64(max(0, milliseconds)) }
+    func isMediaSeekable() -> Bool { player.isSeekable }
+    func isMediaPlaying() -> Bool { player.isPlaying }
+}
+
 private struct VLCVideoSurface: UIViewRepresentable {
     let playback: Playback
 
     func makeCoordinator() -> Playback { playback }
 
     func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.backgroundColor = .black
-        view.contentMode = .scaleAspectFit
-        view.clipsToBounds = true
-        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        playback.videoView.removeFromSuperview()
-        playback.videoView.frame = view.bounds
-        view.addSubview(playback.videoView)
+        let view = VLCVideoContainer(videoView: playback.videoView)
         if (playback.player.drawable as? UIView) !== playback.videoView {
             playback.player.drawable = playback.videoView
         }
@@ -1515,7 +1584,7 @@ private struct VLCVideoSurface: UIViewRepresentable {
         // A previous host can be dismantled after the next host has already mounted.
         guard coordinator.videoView.superview === view else { return }
         coordinator.videoView.removeFromSuperview()
-        if !TelepartySession.shared.active {
+        if !TelepartySession.shared.active && !coordinator.preservesBackgroundVideo {
             coordinator.stop()
             coordinator.player.drawable = nil
         }
