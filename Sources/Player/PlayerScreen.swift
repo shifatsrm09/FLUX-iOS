@@ -72,6 +72,7 @@ struct PlayerScreen: View {
     @AppStorage("autoplayNext") private var autoplayNext = true
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @StateObject private var playback = Playback()
     @State private var showControls = true
     @State private var scrubbing = false
@@ -505,6 +506,11 @@ struct PlayerScreen: View {
                 showControls = true
             } else {
                 party.resumeConnection()
+            }
+        }
+        .onChange(of: verticalSizeClass) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                aspectOption.apply(to: playback.player)
             }
         }
         .onReceive(clock) { _ in
@@ -1052,6 +1058,9 @@ private struct VLCVideoSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .black
+        view.contentMode = .scaleAspectFit
+        view.clipsToBounds = true
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         playback.player.drawable = view
         return view
     }
