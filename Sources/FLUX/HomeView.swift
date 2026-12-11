@@ -19,6 +19,7 @@ struct HomeView: View {
     private var server: MediaServer { MediaServer(rawValue: serverName) ?? .dhaka }
     private var bookmarks: [MediaItem] { decode(bookmarkData) }
     private var recent: [MediaItem] { decode(recentData) }
+    private var continueWatching: [MediaItem] { recent.filter { $0.kind == .video } }
 
     var body: some View {
         TabView {
@@ -28,8 +29,23 @@ struct HomeView: View {
                         ForEach(MediaServer.allCases) { Text($0.rawValue).tag($0.rawValue) }
                     }
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        if !recent.isEmpty {
-                            Section("Continue Watching") { rows(recent) }
+                        if !continueWatching.isEmpty {
+                            Section("Continue Watching") {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    LazyHStack(alignment: .top, spacing: 12) {
+                                        ForEach(continueWatching) { item in
+                                            Button { play(item) } label: {
+                                                PosterCard(item: item)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .contextMenu { actions(item) }
+                                        }
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                            }
                         }
                         if !Catalog.picks(for: server).isEmpty {
                             Section("Top Picks") {
