@@ -4,13 +4,14 @@ import UIKit
 
 struct DownloadRecord: Codable, Identifiable {
     let id: UUID
-    let item: MediaItem
+    var item: MediaItem
     var status: String = "Queued"
     var received: Int64 = 0
     var expected: Int64 = 0
     var file: String?
     var resumeData: Data?
     var cached: Bool = false
+    var preferredFilename: String?
 }
 
 final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelegate {
@@ -51,6 +52,10 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
                 for task in existing {
                     guard let id = task.taskDescription.flatMap(UUID.init(uuidString:)),
                           let download = task as? URLSessionDownloadTask else { continue }
+                    guard self.records.contains(where: { $0.id == id && $0.file == nil }) else {
+                        task.cancel()
+                        continue
+                    }
                     self.tasks[id] = download
                 }
                 for index in self.records.indices where self.records[index].status == "Downloading" && self.tasks[self.records[index].id] == nil {
@@ -108,7 +113,13 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     func pause(_ id: UUID) {
-        guard let task = tasks[id], let index = records.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        if records[index].status == "Queued", tasks[id] == nil {
+            records[index].status = "Paused"
+            save()
+            return
+        }
+        guard let task = tasks[id] else { return }
         records[index].status = "Pausing"
         task.cancel { [weak self] data in
             DispatchQueue.main.async {
@@ -127,11 +138,16 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     func remove(_ id: UUID) {
-        tasks.removeValue(forKey: id)?.cancel()
         guard let record = records.first(where: { $0.id == id }) else { return }
+        if let url = localURL(record), Playback.shared.currentURL == url {
+            error = "Close this video before deleting it."
+            return
+        }
         do {
-            if let file = record.file { try files.removeItem(at: directory.appendingPathComponent(file)) }
+            if let url = localURL(record), files.fileExists(atPath: url.path) { try files.removeItem(at: url) }
+            tasks.removeValue(forKey: id)?.cancel()
             records.removeAll { $0.id == id }
+            if let url = localURL(record) { updateReferences(from: url, to: nil, title: nil) }
             save()
             refreshItems()
         } catch { self.error = error.localizedDescription }
@@ -142,30 +158,81 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     func rename(_ item: MediaItem, to newTitle: String) {
+        guard let record = records.first(where: { localURL($0) == item.url }) else { return }
+        rename(record.id, to: newTitle)
+    }
+
+    func localItem(_ id: UUID) -> MediaItem? {
+        guard let record = records.first(where: { $0.id == id }), let url = localURL(record),
+              files.fileExists(atPath: url.path) else { return nil }
+        return MediaItem(title: record.item.title, url: url, poster: record.item.poster, detail: record.item.detail)
+    }
+
+    func remove(_ ids: Set<UUID>) {
+        for id in ids { remove(id) }
+        startQueued()
+    }
+
+    func rename(_ id: UUID, to newTitle: String) {
         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let index = records.firstIndex(where: { localURL($0) == item.url }) else { return }
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != "..",
+              !trimmed.contains("/"), !trimmed.contains("\\"), !trimmed.hasPrefix("."),
+              !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            error = "Enter a file name without slashes or control characters."
+            return
+        }
         let old = records[index]
+        let ext = (old.file.map { URL(fileURLWithPath: $0).pathExtension } ?? old.item.url.pathExtension)
+        let filename = trimmed.lowercased().hasSuffix("." + ext.lowercased()) || ext.isEmpty ? trimmed : trimmed + "." + ext
+        guard filename.utf8.count <= 240 else { error = "This file name is too long."; return }
+        let destination = directory.appendingPathComponent(filename)
+        let previous = localURL(old)
+        guard !records.contains(where: { $0.id != id && ($0.file?.lowercased() == filename.lowercased() || $0.preferredFilename?.lowercased() == filename.lowercased()) }),
+              previous == destination || !files.fileExists(atPath: destination.path) else {
+            error = "A file with this name already exists. Choose another name."
+            return
+        }
+        if let previous, Playback.shared.currentURL == previous {
+            error = "Close this video before renaming it."
+            return
+        }
+        do {
+            if let previous, previous != destination { try files.moveItem(at: previous, to: destination) }
+        } catch { self.error = "Couldn’t rename this file. \(error.localizedDescription)"; return }
         var updatedItem = MediaItem(
-            title: trimmed,
-            url: old.item.url,
+            title: filename,
+            url: old.item.url.isFileURL ? destination : old.item.url,
             kind: old.item.kind,
             poster: old.item.poster,
             detail: old.item.detail
         )
         updatedItem.episodes = old.item.episodes
-        records[index] = DownloadRecord(
-            id: old.id,
-            item: updatedItem,
-            status: old.status,
-            received: old.received,
-            expected: old.expected,
-            file: old.file,
-            resumeData: old.resumeData,
-            cached: old.cached
-        )
+        records[index].item = updatedItem
+        records[index].preferredFilename = filename
+        if previous != nil { records[index].file = filename }
+        if let previous { updateReferences(from: previous, to: destination, title: filename) }
         save()
         refreshItems()
+    }
+
+    private func updateReferences(from oldURL: URL, to newURL: URL?, title: String?) {
+        for key in ["playbackPositions", "playbackDurations"] {
+            var values = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
+            let old = values.removeValue(forKey: oldURL.absoluteString)
+            if let newURL, let old { values[newURL.absoluteString] = old }
+            UserDefaults.standard.set(values, forKey: key)
+        }
+        for key in ["recentMedia", "bookmarkedMedia"] {
+            guard let data = UserDefaults.standard.data(forKey: key),
+                  let media = try? JSONDecoder().decode([MediaItem].self, from: data) else { continue }
+            let updated = media.compactMap { item -> MediaItem? in
+                guard item.url == oldURL else { return item }
+                guard let newURL else { return nil }
+                return MediaItem(title: title ?? item.title, url: newURL, kind: item.kind, poster: item.poster, detail: item.detail, episodes: item.episodes)
+            }
+            if let encoded = try? JSONEncoder().encode(updated) { UserDefaults.standard.set(encoded, forKey: key) }
+        }
     }
 
     func fileSize(for item: MediaItem) -> Int64? {
@@ -251,7 +318,10 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
             return
         }
         let suffix = records[index].item.url.pathExtension
-        let name = records[index].id.uuidString + (suffix.isEmpty ? ".mp4" : "." + suffix)
+        var name = records[index].preferredFilename ?? (records[index].id.uuidString + (suffix.isEmpty ? ".mp4" : "." + suffix))
+        if files.fileExists(atPath: directory.appendingPathComponent(name).path) {
+            name = records[index].id.uuidString + (suffix.isEmpty ? ".mp4" : "." + suffix)
+        }
         do {
             try files.moveItem(at: location, to: directory.appendingPathComponent(name))
             records[index].file = name

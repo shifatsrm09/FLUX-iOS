@@ -2,39 +2,13 @@ import SwiftUI
 
 struct DownloadsScreen: View {
     @ObservedObject var offline: OfflineLibrary
+    @State private var query = ""
 
     var body: some View {
-        List {
-            if offline.collecting {
-                ProgressView("Finding videos in folder")
-                Button("Stop finding videos") { offline.stopFolderCollection() }
-            }
-            if offline.records.isEmpty { Text("Downloads will appear here.") }
-            ForEach(offline.records) { record in
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(record.item.title).font(.headline)
-                    HStack {
-                        Text(record.status)
-                        Spacer()
-                        Text(ByteCountFormatter.string(fromByteCount: record.received, countStyle: .file))
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                    if record.status == "Downloading" {
-                        if record.expected > 0 {
-                            ProgressView(value: Double(record.received), total: Double(record.expected))
-                        } else { ProgressView() }
-                        Button("Pause") { offline.pause(record.id) }
-                    } else if record.status == "Paused" || record.status == "Failed" {
-                        Button(record.resumeData == nil ? "Restart" : "Resume") { offline.resume(record.id) }
-                    }
-                }
-                .padding(.vertical, 6)
-                .swipeActions {
-                    Button("Delete", role: .destructive) { offline.remove(record.id) }
-                }
-            }
-        }
-        .navigationTitle("Downloads")
+        ManagedFilesList(offline: offline, completedOnly: false, query: query)
+            .navigationTitle("Downloads")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Search downloads")
     }
 }
 

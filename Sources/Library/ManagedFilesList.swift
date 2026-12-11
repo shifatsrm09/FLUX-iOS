@@ -1,0 +1,181 @@
+import SwiftUI
+
+/// Shared file actions keep Library and Downloads consistent; selection uses stable record IDs.
+struct ManagedFilesList: View {
+    @ObservedObject var offline: OfflineLibrary
+    var completedOnly = true
+    var query = ""
+    var play: ((MediaItem) -> Void)? = nil
+    @State private var selecting = false
+    @State private var selected = Set<UUID>()
+    @State private var deletion: [UUID] = []
+    @State private var confirmDelete = false
+    @State private var renaming: DownloadRecord?
+    @State private var name = ""
+    @State private var sortNewest = false
+
+    private var visible: [DownloadRecord] {
+        let records = offline.records.filter {
+            (!completedOnly || offline.localItem($0.id) != nil) &&
+            (query.isEmpty || $0.item.title.localizedCaseInsensitiveContains(query))
+        }
+        return sortNewest ? Array(records.reversed()) : records.sorted { $0.item.title.localizedStandardCompare($1.item.title) == .orderedAscending }
+    }
+    private var chosen: [DownloadRecord] { offline.records.filter { selected.contains($0.id) } }
+    private var sharedURLs: [URL] { chosen.compactMap { offline.localItem($0.id)?.url } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                if selecting {
+                    Text("\(chosen.count) selected").font(.subheadline)
+                    Spacer()
+                    Menu("Selection") {
+                        Button("Select all shown") { selected.formUnion(visible.map(\.id)) }
+                            .disabled(visible.isEmpty)
+                        Button("Clear selection") { selected.removeAll() }.disabled(selected.isEmpty)
+                    }
+                } else {
+                    Text("\(visible.count) items").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Menu {
+                        Button("Name") { sortNewest = false }
+                        Button("Recently added") { sortNewest = true }
+                    } label: { Label("Sort", systemImage: "arrow.up.arrow.down") }
+                }
+                Button(selecting ? "Done" : "Select") {
+                    selecting.toggle()
+                    selected.removeAll()
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+
+            List {
+                if completedOnly {
+                    NavigationLink("Downloads") { DownloadsScreen(offline: offline) }
+                } else if offline.collecting {
+                    ProgressView("Finding videos in folder")
+                    Button("Stop finding videos") { offline.stopFolderCollection() }
+                }
+                if visible.isEmpty {
+                    Text(query.isEmpty ? "No files yet" : "No matching files").foregroundStyle(.secondary)
+                }
+                ForEach(visible) { record in
+                    HStack(spacing: 12) {
+                        Button {
+                            if selecting || play == nil { selecting = true; toggle(record.id) }
+                            else if let item = offline.localItem(record.id) { play?(item) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: selecting ? (selected.contains(record.id) ? "checkmark.circle.fill" : "circle") : (record.file == nil ? "arrow.down.circle" : "film"))
+                                    .font(.title3)
+                                    .frame(width: 28)
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(record.item.title).foregroundStyle(.primary).lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    Text("\(record.status) · \(ByteCountFormatter.string(fromByteCount: record.received, countStyle: .file))")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    if record.status == "Downloading" {
+                                        if record.expected > 0 {
+                                            ProgressView(value: min(Double(record.received), Double(record.expected)), total: Double(record.expected))
+                                        } else { ProgressView() }
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .frame(minHeight: 52)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if !selecting {
+                            Menu { actions(record) } label: {
+                                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Actions for \(record.item.title)")
+                        }
+                    }
+                    .contextMenu { actions(record) }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("Delete", role: .destructive) { askDelete([record.id]) }
+                        Button("Rename") { beginRename(record) }
+                    }
+                }
+            }
+            .listStyle(.plain)
+
+            if selecting {
+                HStack {
+                    if !completedOnly {
+                        Menu("Transfers") {
+                            Button("Pause selected") {
+                                for record in chosen where ["Downloading", "Queued"].contains(record.status) { offline.pause(record.id) }
+                            }
+                            Button("Resume selected") {
+                                for record in chosen where ["Paused", "Failed", "Queued"].contains(record.status) { offline.resume(record.id) }
+                            }
+                        }
+                        .disabled(chosen.isEmpty)
+                    }
+                    Button("Rename") { if let record = chosen.first { beginRename(record) } }
+                        .disabled(chosen.count != 1)
+                    Spacer()
+                    ShareLink(items: sharedURLs) { Image(systemName: "square.and.arrow.up") }
+                        .disabled(sharedURLs.isEmpty)
+                        .accessibilityLabel("Share selected files")
+                    Button("Delete", role: .destructive) { askDelete(chosen.map(\.id)) }
+                        .disabled(chosen.isEmpty)
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+                .background(Color.white.opacity(0.05))
+            }
+        }
+        .onChange(of: offline.records.map(\.id)) { ids in selected.formIntersection(ids) }
+        .confirmationDialog("Delete \(deletion.count) \(deletion.count == 1 ? "item" : "items") permanently?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete permanently", role: .destructive) {
+                offline.remove(Set(deletion))
+                selected.formIntersection(offline.records.map(\.id))
+                deletion = []
+            }
+            Button("Cancel", role: .cancel) { deletion = [] }
+        } message: {
+            let titles = offline.records.filter { deletion.contains($0.id) }.map(\.item.title)
+            Text(titles.prefix(6).joined(separator: "\n") + (titles.count > 6 ? "\n…and \(titles.count - 6) more" : "") + "\n\nDownloaded and imported copies will be permanently removed from this iPhone. Unfinished transfers will be cancelled. This cannot be undone; original files on servers or outside FLUX are kept.")
+        }
+        .alert("Rename file", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("File name", text: $name)
+            Button("Save") {
+                if let record = renaming { offline.rename(record.id, to: name) }
+                renaming = nil
+            }
+            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) { renaming = nil }
+        } message: { Text("The file extension is preserved.") }
+        .alert("Files", isPresented: Binding(get: { !completedOnly && offline.error != nil }, set: { if !$0 { offline.error = nil } })) {
+            Button("OK") { offline.error = nil }
+        } message: { Text(offline.error ?? "") }
+    }
+
+    private func toggle(_ id: UUID) {
+        if !selected.insert(id).inserted { selected.remove(id) }
+    }
+    private func askDelete(_ ids: [UUID]) { deletion = ids; confirmDelete = !ids.isEmpty }
+    private func beginRename(_ record: DownloadRecord) { name = record.item.title; renaming = record }
+
+    @ViewBuilder private func actions(_ record: DownloadRecord) -> some View {
+        if let item = offline.localItem(record.id) {
+            if let play { Button("Play") { play(item) } }
+            ShareLink(item: item.url) { Label("Share file", systemImage: "square.and.arrow.up") }
+        } else if record.status == "Downloading" || record.status == "Queued" {
+            Button("Pause download") { offline.pause(record.id) }
+        } else if ["Paused", "Failed", "Queued"].contains(record.status) {
+            Button(record.resumeData == nil ? "Restart download" : "Resume download") { offline.resume(record.id) }
+        }
+        Button("Rename") { beginRename(record) }
+        Button("Select") { selecting = true; selected.insert(record.id) }
+        Button("Delete permanently", role: .destructive) { askDelete([record.id]) }
+    }
+}

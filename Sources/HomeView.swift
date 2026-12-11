@@ -21,8 +21,6 @@ struct HomeView: View {
     @State private var selectedTab = 0
     @State private var browsePath = NavigationPath()
     @State private var showAllTopPicks = false
-    @State private var renamingItem: MediaItem?
-    @State private var renameText = ""
     @State private var error: String?
     @StateObject private var offline = OfflineLibrary.shared
     @StateObject private var searchStore = SearchStore()
@@ -49,6 +47,18 @@ struct HomeView: View {
                             .font(.title2.bold())
                             .foregroundStyle(.primary)
                         Spacer()
+                        Button {
+                            searchFocused = false
+                            showTeleparty = true
+                        } label: {
+                            Image(systemName: party.active || party.connecting ? "person.2.fill" : "person.2")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle((party.active || party.connecting) ? Color.green : Color.primary)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Teleparty")
                         Button {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                                 showSearch.toggle()
@@ -276,95 +286,7 @@ struct HomeView: View {
                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 6)
-                List {
-                    Section {
-                        NavigationLink("Downloads") { DownloadsScreen(offline: offline) }
-                    }
-                    Section("On This iPhone") {
-                        let filtered = offline.items.filter { libraryQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(libraryQuery) }
-                        if filtered.isEmpty {
-                            Text(offline.items.isEmpty ? "No offline videos yet" : "No matching videos")
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(filtered) { item in
-                            HStack(spacing: 12) {
-                                Button {
-                                    play(item)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .fill(Color.fluxAccent.opacity(0.16))
-                                            .frame(width: 44, height: 44)
-                                            .overlay {
-                                                Image(systemName: "play.fill")
-                                                    .font(.subheadline.weight(.semibold))
-                                                    .foregroundStyle(Color.fluxAccent)
-                                            }
-
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(item.title.withoutMediaExtension)
-                                                .font(.body.weight(.medium))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(2)
-                                            Text(libraryDetail(for: item))
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        Spacer(minLength: 4)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-
-                                Menu {
-                                    Button { play(item) } label: {
-                                        Label("Play", systemImage: "play.fill")
-                                    }
-                                    Button {
-                                        renameText = item.title.withoutMediaExtension
-                                        renamingItem = item
-                                    } label: {
-                                        Label("Rename", systemImage: "pencil")
-                                    }
-                                    ShareLink(item: item.url) {
-                                        Label("Share", systemImage: "square.and.arrow.up")
-                                    }
-                                    Divider()
-                                    Button(role: .destructive) {
-                                        offline.delete(item)
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
-                                    }
-                                } label: {
-                                    Image(systemName: "ellipsis.circle")
-                                        .font(.title3)
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 32, height: 32)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .padding(.vertical, 2)
-                            .contextMenu {
-                                Button { play(item) } label: { Label("Play", systemImage: "play.fill") }
-                                Button {
-                                    renameText = item.title.withoutMediaExtension
-                                    renamingItem = item
-                                } label: { Label("Rename", systemImage: "pencil") }
-                                ShareLink(item: item.url) { Label("Share", systemImage: "square.and.arrow.up") }
-                                Button(role: .destructive) { offline.delete(item) } label: { Label("Delete", systemImage: "trash") }
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button("Delete", role: .destructive) { offline.delete(item) }
-                                Button("Rename") {
-                                    renameText = item.title.withoutMediaExtension
-                                    renamingItem = item
-                                }
-                                .tint(Color.fluxAccent)
-                            }
-                        }
-                    }
-                }
-                .listStyle(.plain)
+                ManagedFilesList(offline: offline, query: libraryQuery, play: play)
                 }
                 .toolbar(.hidden, for: .navigationBar)
             }
@@ -444,7 +366,31 @@ struct HomeView: View {
                 miniPlayerItem = nil
             }
         }
-        .sheet(isPresented: $showTeleparty) { TelepartyScreen() }
+        .accessibilityHidden(showTeleparty)
+        .overlay {
+            GeometryReader { geometry in
+                let isPortrait = geometry.size.height > geometry.size.width
+                ZStack(alignment: .trailing) {
+                    if showTeleparty {
+                        Color.black.opacity(0.45)
+                            .ignoresSafeArea()
+                            .onTapGesture { showTeleparty = false }
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+
+                        TelepartyScreen(onClose: { showTeleparty = false })
+                            .padding(.top, isPortrait ? 8 : 0)
+                            .frame(width: min(380, geometry.size.width * (isPortrait ? 0.85 : 0.5)))
+                            .frame(maxHeight: .infinity)
+                            .background(Color(white: 0.08).ignoresSafeArea())
+                            .transition(.move(edge: .trailing))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+            }
+            .allowsHitTesting(showTeleparty)
+            .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showTeleparty)
+        }
         .onReceive(party.$requestedMedia) { item in
             guard let item, stream == nil else { return }
             showTeleparty = false
@@ -460,21 +406,6 @@ struct HomeView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Enter a direct video URL.")
-        }
-        .alert("Rename Video", isPresented: Binding(
-            get: { renamingItem != nil },
-            set: { if !$0 { renamingItem = nil } }
-        )) {
-            TextField("Video name", text: $renameText)
-            Button("Save") {
-                if let target = renamingItem {
-                    offline.rename(target, to: renameText)
-                }
-                renamingItem = nil
-            }
-            Button("Cancel", role: .cancel) { renamingItem = nil }
-        } message: {
-            Text("Enter a new display name for this video.")
         }
         .alert("FLUX", isPresented: Binding(
             get: { error != nil || offline.error != nil },

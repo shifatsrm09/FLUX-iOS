@@ -299,7 +299,7 @@ struct PlayerScreen: View {
                                     Image(systemName: "xmark")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.white.opacity(0.85))
-                                        .frame(width: 36, height: 36)
+                                        .frame(width: 44, height: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -307,7 +307,7 @@ struct PlayerScreen: View {
                             .padding(.top, isPortrait ? 8 : 12)
                             .padding(.horizontal, 14)
                             .padding(.bottom, 12)
-                            .background(Color.white.opacity(0.06))
+                            
 
                             Divider().background(Color.white.opacity(0.12))
 
@@ -327,19 +327,21 @@ struct PlayerScreen: View {
                                             HStack(spacing: 10) {
                                                 Text(ep.title.withoutMediaExtension)
                                                     .font(.subheadline)
-                                                    .foregroundStyle(isCurrent ? vlcOrange : .white)
-                                                    .lineLimit(2)
+                                                    .fontWeight(isCurrent ? .medium : .regular)
+                                                    .foregroundStyle(.white.opacity(isCurrent ? 1 : 0.75))
+                                                    .lineLimit(3)
                                                     .multilineTextAlignment(.leading)
                                                 Spacer()
                                                 if isCurrent {
                                                     Image(systemName: "speaker.wave.2.fill")
                                                         .font(.caption.weight(.semibold))
-                                                        .foregroundStyle(vlcOrange)
+                                                        .foregroundStyle(.white.opacity(0.7))
                                                 }
                                             }
                                             .padding(.horizontal, 14)
                                             .padding(.vertical, 10)
-                                            .background(isCurrent ? vlcOrange.opacity(0.14) : Color.clear)
+                                            .frame(minHeight: 52)
+                                            .background(isCurrent ? Color.white.opacity(0.07) : Color.clear)
                                             .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -349,10 +351,10 @@ struct PlayerScreen: View {
                             }
                             .padding(.bottom, geo.safeAreaInsets.bottom)
                         }
-                        .frame(width: geo.size.width * (isPortrait ? 0.75 : 0.5))
+                        .frame(width: min(380, geo.size.width * (isPortrait ? 0.85 : 0.5)))
                         .frame(maxHeight: .infinity)
-                        .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
-                        .background(Color.black.opacity(0.75), ignoresSafeAreaEdges: .all)
+                        
+                        .background(Color(white: 0.08).ignoresSafeArea())
                         .transition(.move(edge: .trailing))
                     }
                 }
@@ -378,10 +380,10 @@ struct PlayerScreen: View {
                             scheduleControlsAutoHide()
                         })
                         .padding(.top, isPortrait ? 8 : 0)
-                            .frame(width: geo.size.width * (isPortrait ? 0.75 : 0.5))
+                            .frame(width: min(380, geo.size.width * (isPortrait ? 0.85 : 0.5)))
                             .frame(maxHeight: .infinity)
-                            .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
-                            .background(Color.black.opacity(0.75), ignoresSafeAreaEdges: .all)
+                            
+                            .background(Color(white: 0.08).ignoresSafeArea())
                             .transition(.move(edge: .trailing))
                     }
                 }
@@ -403,7 +405,7 @@ struct PlayerScreen: View {
 
                         VStack(spacing: 0) {
                             HStack {
-                                Text("Audio & Subtitles")
+                                Text("Audio & subtitles")
                                     .font(.headline.weight(.semibold))
                                     .foregroundStyle(.white)
                                 Spacer()
@@ -416,14 +418,14 @@ struct PlayerScreen: View {
                                     Image(systemName: "xmark")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.white.opacity(0.85))
-                                        .frame(width: 36, height: 36)
+                                        .frame(width: 44, height: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 12)
-                            .background(Color.white.opacity(0.06))
+
 
                             Divider().background(Color.white.opacity(0.12))
 
@@ -431,8 +433,8 @@ struct PlayerScreen: View {
                                 VStack(alignment: .leading, spacing: 14) {
                                     if !playback.audioTracks.isEmpty {
                                         VStack(alignment: .leading, spacing: 6) {
-                                            Label("AUDIO TRACKS", systemImage: "speaker.wave.2")
-                                                .font(.caption.weight(.bold))
+                                            Text("Audio tracks")
+                                                .font(.subheadline.weight(.medium))
                                                 .foregroundStyle(.white.opacity(0.7))
                                             VStack(spacing: 2) {
                                                 ForEach(Array(playback.audioTracks.enumerated()), id: \.offset) { entry in
@@ -443,31 +445,32 @@ struct PlayerScreen: View {
                                                         HStack {
                                                             Text(entry.element.trackName)
                                                                 .font(.subheadline)
-                                                                .foregroundStyle(entry.element.isSelected ? vlcOrange : .white)
+                                                                .foregroundStyle(.white.opacity(entry.element.isSelected ? 1 : 0.75))
                                                                 .lineLimit(2)
                                                                 .multilineTextAlignment(.leading)
                                                             Spacer()
                                                             if entry.element.isSelected {
                                                                 Image(systemName: "checkmark")
-                                                                    .font(.caption.weight(.bold))
-                                                                    .foregroundStyle(vlcOrange)
+                                                                    .font(.subheadline.weight(.medium))
+                                                                    .foregroundStyle(.white.opacity(0.7))
                                                             }
                                                         }
                                                         .padding(.horizontal, 12)
-                                                        .padding(.vertical, 9)
-                                                        .background(entry.element.isSelected ? vlcOrange.opacity(0.16) : Color.clear)
+                                                        .padding(.vertical, 10)
+                                                    .frame(minHeight: 44)
+                                                        .background(entry.element.isSelected ? Color.white.opacity(0.07) : Color.clear)
                                                         .contentShape(Rectangle())
                                                     }
                                                     .buttonStyle(.plain)
                                                 }
                                             }
-                                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+
                                         }
                                     }
 
                                     VStack(alignment: .leading, spacing: 6) {
-                                        Label("SUBTITLE TRACKS", systemImage: "captions.bubble")
-                                            .font(.caption.weight(.bold))
+                                        Text("Subtitles")
+                                            .font(.subheadline.weight(.medium))
                                             .foregroundStyle(.white.opacity(0.7))
                                         let subOff = playback.subtitleTracks.allSatisfy { !$0.isSelected }
                                         VStack(spacing: 2) {
@@ -478,17 +481,18 @@ struct PlayerScreen: View {
                                                 HStack {
                                                     Text("Off")
                                                         .font(.subheadline)
-                                                        .foregroundStyle(subOff ? vlcOrange : .white)
+                                                        .foregroundStyle(.white.opacity(subOff ? 1 : 0.75))
                                                     Spacer()
                                                     if subOff {
                                                         Image(systemName: "checkmark")
-                                                            .font(.caption.weight(.bold))
-                                                            .foregroundStyle(vlcOrange)
+                                                            .font(.subheadline.weight(.medium))
+                                                            .foregroundStyle(.white.opacity(0.7))
                                                     }
                                                 }
                                                 .padding(.horizontal, 12)
-                                                .padding(.vertical, 9)
-                                                .background(subOff ? vlcOrange.opacity(0.16) : Color.clear)
+                                                .padding(.vertical, 10)
+                                                    .frame(minHeight: 44)
+                                                .background(subOff ? Color.white.opacity(0.07) : Color.clear)
                                                 .contentShape(Rectangle())
                                             }
                                             .buttonStyle(.plain)
@@ -501,30 +505,31 @@ struct PlayerScreen: View {
                                                     HStack {
                                                         Text(entry.element.trackName)
                                                             .font(.subheadline)
-                                                            .foregroundStyle(entry.element.isSelected ? vlcOrange : .white)
+                                                            .foregroundStyle(.white.opacity(entry.element.isSelected ? 1 : 0.75))
                                                             .lineLimit(2)
                                                             .multilineTextAlignment(.leading)
                                                         Spacer()
                                                         if entry.element.isSelected {
                                                             Image(systemName: "checkmark")
-                                                                .font(.caption.weight(.bold))
-                                                                .foregroundStyle(vlcOrange)
+                                                                .font(.subheadline.weight(.medium))
+                                                                .foregroundStyle(.white.opacity(0.7))
                                                         }
                                                     }
                                                     .padding(.horizontal, 12)
-                                                    .padding(.vertical, 9)
-                                                    .background(entry.element.isSelected ? vlcOrange.opacity(0.16) : Color.clear)
+                                                    .padding(.vertical, 10)
+                                                    .frame(minHeight: 44)
+                                                    .background(entry.element.isSelected ? Color.white.opacity(0.07) : Color.clear)
                                                     .contentShape(Rectangle())
                                                 }
                                                 .buttonStyle(.plain)
                                             }
                                         }
-                                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+
                                     }
 
                                     VStack(alignment: .leading, spacing: 6) {
-                                        Label("SUBTITLE TOOLS", systemImage: "wrench.and.screwdriver")
-                                            .font(.caption.weight(.bold))
+                                        Text("Subtitle tools")
+                                            .font(.subheadline.weight(.medium))
                                             .foregroundStyle(.white.opacity(0.7))
                                         VStack(spacing: 6) {
                                             Button {
@@ -533,12 +538,13 @@ struct PlayerScreen: View {
                                                 }
                                                 searchSubtitle = true
                                             } label: {
-                                                Label("Find Subtitles", systemImage: "magnifyingglass")
+                                                Label("Find subtitles", systemImage: "magnifyingglass")
                                                     .font(.subheadline)
                                                     .foregroundStyle(.white)
                                                     .frame(maxWidth: .infinity, alignment: .leading)
                                                     .padding(.horizontal, 12)
-                                                    .padding(.vertical, 9)
+                                                    .padding(.vertical, 10)
+                                                    .frame(minHeight: 44)
                                             }
                                             .buttonStyle(.plain)
 
@@ -548,12 +554,13 @@ struct PlayerScreen: View {
                                                 }
                                                 importSubtitle = true
                                             } label: {
-                                                Label("Import Subtitle", systemImage: "doc.badge.plus")
+                                                Label("Import subtitle", systemImage: "doc.badge.plus")
                                                     .font(.subheadline)
                                                     .foregroundStyle(.white)
                                                     .frame(maxWidth: .infinity, alignment: .leading)
                                                     .padding(.horizontal, 12)
-                                                    .padding(.vertical, 9)
+                                                    .padding(.vertical, 10)
+                                                    .frame(minHeight: 44)
                                             }
                                             .buttonStyle(.plain)
 
@@ -569,7 +576,7 @@ struct PlayerScreen: View {
                                             .padding(.horizontal, 12)
                                             .padding(.bottom, 8)
                                         }
-                                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+
                                     }
                                 }
                                 .padding(.horizontal, 14)
@@ -577,13 +584,13 @@ struct PlayerScreen: View {
                             }
                             .padding(.bottom, geo.safeAreaInsets.bottom)
                         }
-                        .padding(.leading, isPortrait ? 0 : 16)
+
                         .frame(
-                            width: isPortrait ? geo.size.width : geo.size.width * 0.5,
+                            width: isPortrait ? geo.size.width : min(380, geo.size.width * 0.5),
                             height: isPortrait ? geo.size.height * 0.5 : geo.size.height
                         )
-                        .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
-                        .background(Color.black.opacity(0.75), ignoresSafeAreaEdges: .all)
+                        .tint(.white)
+                        .background(Color(white: 0.08).ignoresSafeArea())
                         .transition(.move(edge: isPortrait ? .bottom : .leading))
                     }
                 }
@@ -605,7 +612,7 @@ struct PlayerScreen: View {
 
                         VStack(spacing: 0) {
                             HStack {
-                                Text("Aspect Ratio")
+                                Text("Aspect ratio")
                                     .font(.headline.weight(.semibold))
                                     .foregroundStyle(.white)
                                 Spacer()
@@ -618,14 +625,14 @@ struct PlayerScreen: View {
                                     Image(systemName: "xmark")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.white.opacity(0.85))
-                                        .frame(width: 36, height: 36)
+                                        .frame(width: 44, height: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 12)
-                            .background(Color.white.opacity(0.06))
+
 
                             Divider().background(Color.white.opacity(0.12))
 
@@ -645,17 +652,18 @@ struct PlayerScreen: View {
                                             HStack {
                                                 Text(option.rawValue)
                                                     .font(.subheadline)
-                                                    .foregroundStyle(isSelected ? vlcOrange : .white)
+                                                    .foregroundStyle(.white.opacity(isSelected ? 1 : 0.75))
                                                 Spacer()
                                                 if isSelected {
                                                     Image(systemName: "checkmark")
-                                                        .font(.caption.weight(.bold))
-                                                        .foregroundStyle(vlcOrange)
+                                                        .font(.subheadline.weight(.medium))
+                                                        .foregroundStyle(.white.opacity(0.7))
                                                 }
                                             }
                                             .padding(.horizontal, 14)
                                             .padding(.vertical, 10)
-                                            .background(isSelected ? vlcOrange.opacity(0.14) : Color.clear)
+                                            .frame(minHeight: 44)
+                                            .background(isSelected ? Color.white.opacity(0.07) : Color.clear)
                                             .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -666,11 +674,11 @@ struct PlayerScreen: View {
                             .padding(.bottom, geo.safeAreaInsets.bottom)
                         }
                         .frame(
-                            width: isPortrait ? geo.size.width : geo.size.width * 0.5,
+                            width: isPortrait ? geo.size.width : min(380, geo.size.width * 0.5),
                             height: isPortrait ? geo.size.height * 0.5 : geo.size.height
                         )
-                        .background(.ultraThinMaterial)
-                        .background(Color.black.opacity(0.75))
+
+                        .background(Color(white: 0.08).ignoresSafeArea())
                         .transition(.move(edge: isPortrait ? .bottom : .trailing))
                     }
                 }
@@ -692,7 +700,7 @@ struct PlayerScreen: View {
         .sheet(isPresented: $showMoreSheet, onDismiss: { scheduleControlsAutoHide() }) {
             NavigationStack {
                 List {
-                    Section("Playback Speed") {
+                    Section("Playback speed") {
                         if party.active {
                             Text("Teleparty keeps playback at 1× for everyone.")
                                 .foregroundStyle(.secondary)
@@ -709,25 +717,27 @@ struct PlayerScreen: View {
                                     Spacer()
                                     if speed == rate {
                                         Image(systemName: "checkmark")
-                                            .foregroundStyle(vlcOrange)
+                                            .foregroundStyle(.white.opacity(0.7))
                                     }
                                 }
                             }
                             .disabled(party.active)
+                            .listRowBackground(speed == rate ? Color.white.opacity(0.07) : Color.clear)
                         }
                     }
                     Section("Seek") {
-                        Button("Jump Back 10s") {
+                        Button("Back 10 seconds") {
                             playback.jump(-10)
                             showMoreSheet = false
                         }
                         .disabled(!playback.seekable)
-                        Button("Jump Forward 10s") {
+                        Button("Forward 10 seconds") {
                             playback.jump(10)
                             showMoreSheet = false
                         }
                         .disabled(!playback.seekable)
                     }
+                    .listRowBackground(Color.clear)
                     Section("Equalizer") {
                         Button("Off") { playback.player.equalizer = nil }
                         ForEach(Array(VLCAudioEqualizer.presets.enumerated()), id: \.offset) { entry in
@@ -736,8 +746,17 @@ struct PlayerScreen: View {
                             }
                         }
                     }
+                    .listRowBackground(Color.clear)
                 }
-                .navigationTitle("Playback Options")
+                .listStyle(.plain)
+                .textCase(nil)
+                .scrollContentBackground(.hidden)
+                .environment(\.defaultMinListRowHeight, 44)
+                .background(Color(white: 0.08))
+                .tint(.white)
+                .navigationTitle("Player settings")
+                .toolbarBackground(Color(white: 0.08), for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -745,6 +764,8 @@ struct PlayerScreen: View {
                     }
                 }
             }
+            .preferredColorScheme(.dark)
+            .tint(.white)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
@@ -877,7 +898,7 @@ struct PlayerScreen: View {
                     let isPartyActive = party.active || party.connecting
                     Image(systemName: isPartyActive ? "person.2.fill" : "person.2")
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(isPartyActive ? Color.green : Color.white)
+                        .foregroundStyle(party.active ? Color.green : Color.white)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -1198,7 +1219,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var applyingParty = false
     private var milliseconds: Double { Double(player.time.intValue) }
     private var totalMilliseconds: Double {
-        position > 0.0001 ? milliseconds / position : 0
+        durationMilliseconds
     }
     func attachParty() {
         TelepartySession.shared.snapshot = { [weak self] in
@@ -1208,6 +1229,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         TelepartySession.shared.applyPlayback = { [weak self] time, playing in
             guard let self, self.player.isSeekable else { return }
             self.applyingParty = true
+            self.pendingPosition = 0
+            self.seekTarget = nil
+            self.seekIssuedAt = nil
             self.player.time = VLCTime(int: Int32(min(Double(Int32.max), max(0, time))))
             if playing { self.player.play() } else { self.player.pause() }
             self.applyingParty = false
@@ -1232,6 +1256,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private(set) var finished = false
     private var url: URL?
     private var pendingPosition = 0.0
+    private var seekTarget: Double?
+    private var seekIssuedAt: Date?
+    private var durationMilliseconds = 0.0
     private var lastPosition = 0.0
     private var selectedDialogue = false
     private var bufferProgress = 1.0
@@ -1248,6 +1275,10 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
         pendingPosition = TelepartySession.shared.active ? 0 : savedPosition(for: url)
+        seekTarget = nil
+        seekIssuedAt = nil
+        durationMilliseconds = (UserDefaults.standard.dictionary(forKey: "playbackDurations") as? [String: Double])?[url.absoluteString] ?? 0
+        if !durationMilliseconds.isFinite || durationMilliseconds < 0 { durationMilliseconds = 0 }
         lastPosition = pendingPosition
         position = pendingPosition
         bufferProgress = 1
@@ -1255,6 +1286,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         elapsed = "0:00"
         durationText = "--:--"
         remainingText = "--:--"
+        playing = false
+        seekable = false
+        updateTimeLabels(initial: true)
         failed = false
         loading = true
         player.media = VLCMedia(url: url)
@@ -1282,17 +1316,40 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func jump(_ seconds: Double) {
         guard player.isSeekable else { return }
+        if durationMilliseconds > 0 {
+            seek((milliseconds + seconds * 1000) / durationMilliseconds)
+            return
+        }
         partyControl("seek", time: max(0, milliseconds + seconds * 1000))
         if seconds > 0 { player.jumpForward(seconds) }
         else { player.jumpBackward(-seconds) }
     }
 
     func seek(_ value: Double) {
-        guard player.isSeekable else { return }
-        partyControl("seek", time: totalMilliseconds * value)
-        player.position = value
-        position = value
-        lastPosition = value
+        guard player.isSeekable, value.isFinite else { return }
+        let target = min(max(value, 0), 1)
+        pendingPosition = 0
+        partyControl("seek", time: totalMilliseconds * target)
+        issueSeek(target)
+    }
+
+    private func issueSeek(_ target: Double) {
+        seekTarget = target
+        seekIssuedAt = Date()
+        position = target
+        lastPosition = target
+        updateTimeLabels()
+        player.position = target
+    }
+
+    private func updateTimeLabels(initial: Bool = false) {
+        let waitingForSeek = pendingPosition > 0 || seekTarget != nil
+        let time = waitingForSeek || initial ? position * durationMilliseconds : max(0, milliseconds)
+        elapsed = Self.formatSeconds(time / 1000)
+        if durationMilliseconds > 0 {
+            durationText = Self.formatSeconds(durationMilliseconds / 1000)
+            remainingText = "-" + Self.formatSeconds(max(0, durationMilliseconds - time) / 1000)
+        }
     }
 
     func setSoftwareVolumeBoost(_ level: Double) {
@@ -1304,6 +1361,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     func refresh() {
         guard url != nil else { return }
         let state = player.state
+        let length = Double(player.media?.length.intValue ?? 0)
+        if length > 0 { durationMilliseconds = length }
         if !failed && (state == .error || (loading && Date().timeIntervalSince(openingSince) > 45 && !player.isPlaying)) {
             failed = true
             loading = false
@@ -1311,9 +1370,20 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         } else if !failed {
             loading = state == .opening || (state == .playing && bufferProgress < 1)
             if state == .playing && player.isSeekable && pendingPosition > 0 {
-                seek(pendingPosition)
+                let target = pendingPosition
                 pendingPosition = 0
-            } else if (state == .playing || state == .paused) && player.isSeekable && player.position.isFinite {
+                issueSeek(target)
+            }
+            if let target = seekTarget, let issued = seekIssuedAt {
+                let tolerance = durationMilliseconds > 0 ? min(0.005, 1500 / durationMilliseconds) : 0.002
+                let timeArrived = durationMilliseconds <= 0 || abs(milliseconds - target * durationMilliseconds) <= 1500
+                let arrived = timeArrived && player.position.isFinite && abs(player.position - target) <= tolerance
+                if arrived || Date().timeIntervalSince(issued) > 8 {
+                    seekTarget = nil
+                    seekIssuedAt = nil
+                }
+            }
+            if pendingPosition == 0 && seekTarget == nil && (state == .playing || state == .paused) && player.isSeekable && player.position.isFinite {
                 position = min(max(player.position, 0), 1)
                 lastPosition = position
             }
@@ -1321,12 +1391,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
         playing = player.isPlaying
         seekable = player.isSeekable
-        elapsed = player.time.stringValue
-        if position > 0.005, let elapsedSeconds = Self.parseSeconds(elapsed) {
-            let total = elapsedSeconds / position
-            durationText = Self.formatSeconds(total)
-            remainingText = "-" + Self.formatSeconds(max(0, total - elapsedSeconds))
-        }
+        updateTimeLabels()
         audioTracks = player.audioTracks
         subtitleTracks = player.textTracks
         if !selectedDialogue, UserDefaults.standard.object(forKey: "preferDialogue") as? Bool ?? true,
@@ -1346,13 +1411,29 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             guard let self, self.url != nil else { return }
             if self.bufferProgress == 1 && progress < 1 { self.openingSince = Date() }
             self.bufferProgress = Double(progress)
+            self.refresh()
         }
+    }
+
+    func mediaPlayerTimeChanged(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
+    }
+
+    func mediaPlayerStateChanged(_ newState: VLCMediaPlayerState) {
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
+    }
+
+    func mediaPlayerLengthChanged(_ length: Int64) {
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
     }
 
     func stop() {
         guard url != nil else { return }
         storePosition()
         url = nil
+        seekTarget = nil
+        seekIssuedAt = nil
+        pendingPosition = 0
         player.delegate = nil
         player.stop()
         UIApplication.shared.isIdleTimerDisabled = previousIdleTimer ?? false
@@ -1371,6 +1452,11 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         var positions = UserDefaults.standard.dictionary(forKey: "playbackPositions") as? [String: Double] ?? [:]
         positions[url.absoluteString] = lastPosition > 0.001 && lastPosition < 0.97 ? lastPosition : nil
         UserDefaults.standard.set(positions, forKey: "playbackPositions")
+        if durationMilliseconds > 0 {
+            var durations = UserDefaults.standard.dictionary(forKey: "playbackDurations") as? [String: Double] ?? [:]
+            durations[url.absoluteString] = durationMilliseconds
+            UserDefaults.standard.set(durations, forKey: "playbackDurations")
+        }
     }
 
     static func formatTime(fromFraction fraction: Double, elapsedText: String, currentPosition: Double) -> String {
