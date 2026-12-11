@@ -108,8 +108,11 @@ struct PlayerScreen: View {
             )
             .ignoresSafeArea()
 
-            // Hidden system volume bridge so vertical volume drags update iOS output volume.
-            SystemVolumeBridge(volume: $volume)
+            // Hidden system volume bridge so vertical volume drags update iOS output volume
+            // and hardware volume buttons update the player volume bar HUD.
+            SystemVolumeBridge(volume: $volume) {
+                flashSideHUD(isBrightness: false)
+            }
                 .frame(width: 0, height: 0)
                 .opacity(0.001)
                 .allowsHitTesting(false)
@@ -1360,10 +1363,16 @@ private struct VLCAirPlayButton: UIViewRepresentable {
 
 private struct SystemVolumeBridge: UIViewRepresentable {
     @Binding var volume: Double
+    let onHardwareVolumeChange: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(volume: $volume, onHardwareVolumeChange: onHardwareVolumeChange)
+    }
 
     func makeUIView(context: Context) -> MPVolumeView {
         let view = MPVolumeView(frame: .zero)
         view.showsRouteButton = false
+        context.coordinator.startObserving()
         return view
     }
 
@@ -1374,6 +1383,39 @@ private struct SystemVolumeBridge: UIViewRepresentable {
             DispatchQueue.main.async {
                 slider.setValue(target, animated: false)
             }
+        }
+    }
+
+    static func dismantleUIView(_ uiView: MPVolumeView, coordinator: Coordinator) {
+        coordinator.stopObserving()
+    }
+
+    final class Coordinator: NSObject {
+        @Binding var volume: Double
+        let onHardwareVolumeChange: () -> Void
+        private var observation: NSKeyValueObservation?
+
+        init(volume: Binding<Double>, onHardwareVolumeChange: @escaping () -> Void) {
+            _volume = volume
+            self.onHardwareVolumeChange = onHardwareVolumeChange
+        }
+
+        func startObserving() {
+            observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+                guard let self, let newVolume = change.newValue else { return }
+                let clamped = min(max(Double(newVolume), 0), 1)
+                DispatchQueue.main.async {
+                    if abs(self.volume - clamped) > 0.005 {
+                        self.volume = clamped
+                    }
+                    self.onHardwareVolumeChange()
+                }
+            }
+        }
+
+        func stopObserving() {
+            observation?.invalidate()
+            observation = nil
         }
     }
 }
