@@ -75,6 +75,27 @@ enum Catalog {
         }
     }
 
+    static func poster(for item: MediaItem) async -> URL? {
+        let raw = item.title.removingPercentEncoding ?? item.title
+        let year = raw.range(of: #"\b(19|20)\d{2}\b"#, options: .regularExpression).map { String(raw[$0]) }
+        let isSeries = item.kind == .directory || raw.localizedCaseInsensitiveContains("series") || raw.localizedCaseInsensitiveContains("season")
+        let clean = raw.replacingOccurrences(of: #"\[[^\]]*\]|\([^\)]*\d{4}[^\)]*\)|\b\d{4}\b|\b(1080p|720p|2160p|BluRay|WEBRip|x265|HEVC|Dual Audio)\b"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        for type in isSeries ? ["series", "movie"] : ["movie", "series"] {
+            guard let encoded = clean.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), let url = URL(string: "https://v3-cinemeta.strem.io/catalog/\(type)/top/search=\(encoded).json") else { continue }
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], let metas = object["metas"] as? [[String: Any]] else { continue }
+                for meta in metas {
+                    guard let name = meta["name"] as? String, name.localizedCaseInsensitiveContains(clean), let poster = meta["poster"] as? String, let result = URL(string: poster) else { continue }
+                    if let year, let release = meta["releaseInfo"] as? String, !release.contains(year) { continue }
+                    return result
+                }
+            } catch { continue }
+        }
+        return nil
+    }
+
     static func listing(_ item: MediaItem) async throws -> [MediaItem] {
         if item.kind == .directory,
            let items = try? await h5ai(item.url, query: nil), !items.isEmpty { return items }

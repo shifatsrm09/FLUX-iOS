@@ -220,16 +220,58 @@ struct HomeView: View {
             .tag(0)
 
             NavigationStack {
-                List { rows(bookmarks) }
-                    .overlay {
-                        if bookmarks.isEmpty { Text("No bookmarks yet").foregroundStyle(.secondary) }
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Bookmarks")
+                            .font(.title2.bold())
+                            .foregroundStyle(.primary)
+                        Spacer()
                     }
-                    .navigationTitle("Bookmarks")
+                    .frame(height: 36)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+
+                    List { rows(bookmarks) }
+                        .listStyle(.plain)
+                        .overlay {
+                            if bookmarks.isEmpty { Text("No bookmarks yet").foregroundStyle(.secondary) }
+                        }
+                }
+                .toolbar(.hidden, for: .navigationBar)
             }
             .tabItem { Label("Bookmarks", systemImage: "bookmark") }
             .tag(1)
 
             NavigationStack {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Library").font(.title2.bold()).foregroundStyle(.primary)
+                        Spacer()
+                        Button {
+                            address = lastAddress
+                            openingLink = true
+                        } label: {
+                            Image(systemName: "link").frame(width: 36, height: 36)
+                        }
+                        .accessibilityLabel("Open Link")
+                        Button { importing = true } label: {
+                            Image(systemName: "plus").frame(width: 36, height: 36)
+                        }
+                        .accessibilityLabel("Import")
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    HStack {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Search downloaded videos", text: $libraryQuery)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
                 List {
                     Section {
                         NavigationLink("Downloads") { DownloadsScreen(offline: offline) }
@@ -318,19 +360,9 @@ struct HomeView: View {
                         }
                     }
                 }
-                .navigationTitle("Library")
-                .searchable(text: $libraryQuery, prompt: "Search downloaded videos")
-                .toolbar {
-                    ToolbarItemGroup(placement: .navigationBarTrailing) {
-                        Button {
-                            address = lastAddress
-                            openingLink = true
-                        } label: {
-                            Label("Open Link", systemImage: "link")
-                        }
-                        Button { importing = true } label: { Label("Import", systemImage: "plus") }
-                    }
+                .listStyle(.plain)
                 }
+                .toolbar(.hidden, for: .navigationBar)
             }
             .tabItem { Label("Library", systemImage: "film.stack") }
             .tag(2)

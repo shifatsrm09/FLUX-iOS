@@ -52,7 +52,15 @@ struct SettingsScreen: View {
     @State private var testing = false
 
     var body: some View {
-        Form {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Settings").font(.title2.bold()).foregroundStyle(.primary)
+                Spacer()
+            }
+            .frame(height: 36)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        List {
             Section("Media Sources") {
                 Picker("Preferred server", selection: $serverName) {
                     ForEach(MediaServer.allCases) { Text($0.rawValue).tag($0.rawValue) }
@@ -94,7 +102,9 @@ struct SettingsScreen: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .navigationTitle("Settings")
+        .listStyle(.plain)
+        }
+        .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("Clear watch history and saved positions?", isPresented: $clearHistory, titleVisibility: .visible) {
             Button("Clear History", role: .destructive) {
                 UserDefaults.standard.removeObject(forKey: "recentMedia")
@@ -253,12 +263,17 @@ private struct DhakaSearchCards: View {
 private struct SearchCard: View {
     let item: MediaItem
     let folder: Bool
+    @State private var poster: URL?
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack {
-                Rectangle().fill(folder ? Color.gray.opacity(0.22) : Color.fluxAccent.opacity(0.22))
-                Image(systemName: folder ? "folder.fill" : "play.rectangle.fill")
-                    .font(.system(size: 34)).foregroundStyle(folder ? Color.secondary : Color.fluxAccent)
+                if let poster {
+                    AsyncImage(url: poster) { image in image.resizable().scaledToFill() } placeholder: { Color.gray.opacity(0.22) }
+                } else {
+                    Rectangle().fill(folder ? Color.gray.opacity(0.22) : Color.fluxAccent.opacity(0.22))
+                    Image(systemName: folder ? "folder.fill" : "play.rectangle.fill")
+                        .font(.system(size: 34)).foregroundStyle(folder ? Color.secondary : Color.fluxAccent)
+                }
             }
             .frame(height: 150).clipShape(RoundedRectangle(cornerRadius: 10))
             Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(3, reservesSpace: true)
@@ -266,5 +281,6 @@ private struct SearchCard: View {
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: item.id) { poster = await Catalog.poster(for: item) }
     }
 }
