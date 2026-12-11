@@ -220,10 +220,24 @@ private struct DhakaSearchCards: View {
                 ForEach(entries[index..<min(index + 2, entries.count)]) { item in
                     Button {
                         if folder { selectedFolder = item } else { play(item) }
-                    } label: { SearchCard(item: item, folder: folder) }
+                    } label: {
+                        SearchCard(item: item, folder: folder)
+                            .contentShape(.interaction, Rectangle())
+                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10))
+                    }
                     .buttonStyle(.plain)
-                    .contextMenu { actions(item) }
                     .frame(maxWidth: .infinity)
+                    // A List cell contains two cards. Supply the held card's preview
+                    // explicitly so UIKit does not lift the entire shared row.
+                    .contextMenu {
+                        actions(item)
+                    } preview: {
+                        SearchCard(item: item, folder: folder)
+                            .frame(width: 220)
+                            .padding(12)
+                            .background(Color(white: 0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
                 }
                 if index + 1 == entries.count {
                     Color.clear.frame(maxWidth: .infinity, maxHeight: 1)

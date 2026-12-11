@@ -24,6 +24,7 @@ enum VLCAspectOption: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     func apply(to player: VLCMediaPlayer) {
+        player.scaleFactor = 0
         switch self {
         case .original:
             player.videoAspectRatio = nil
@@ -57,7 +58,7 @@ struct PlayerScreen: View {
     @State private var locked = false
     @State private var showUnlockHint = false
     @State private var speed: Float = 1
-    @State private var aspectOption: VLCAspectOption = .original
+    private var aspectOption: VLCAspectOption { playback.aspectOption }
     @State private var isLandscape = false
     @State private var showRemainingTime = false
     @State private var brightness: Double = Double(UIScreen.main.brightness)
@@ -640,8 +641,7 @@ struct PlayerScreen: View {
                                     ForEach(VLCAspectOption.allCases) { option in
                                         let isSelected = aspectOption == option
                                         Button {
-                                            aspectOption = option
-                                            option.apply(to: playback.player)
+                                            playback.selectAspect(option)
                                             showCenterHUD(option.rawValue)
                                             withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
                                                 showAspectSheet = false
@@ -1037,8 +1037,7 @@ struct PlayerScreen: View {
                             let all = VLCAspectOption.allCases
                             if let idx = all.firstIndex(of: aspectOption) {
                                 let next = all[(idx + 1) % all.count]
-                                aspectOption = next
-                                next.apply(to: playback.player)
+                                playback.selectAspect(next)
                                 showCenterHUD(next.rawValue)
                             }
                             scheduleControlsAutoHide()
@@ -1199,6 +1198,15 @@ struct PlayerScreen: View {
 
 final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     static let shared = Playback()
+    @Published private(set) var aspectOption: VLCAspectOption = .original
+
+    func selectAspect(_ option: VLCAspectOption) {
+        aspectOption = option
+        option.apply(to: player)
+        videoView.updateVideoGeometry(size: player.videoSize, aspectRatio: player.videoAspectRatio,
+                                      fillsContainer: player.videoFitMode == .larger)
+        videoView.stabilizeInlineLayout()
+    }
     // VLC retains its rendering target while the full-screen SwiftUI host is recreated.
     // Moving this same view avoids replacing an active video output on mini-player resume.
     lazy var videoView = VLCPictureInPictureView(playback: self)
@@ -1318,6 +1326,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     func start(_ url: URL) {
         if self.url != nil { storePosition() }
         resetPictureInPicture()
+        videoView.updateVideoGeometry(size: .zero, aspectRatio: nil, fillsContainer: false)
         self.url = url
         finished = false
         selectedDialogue = false
@@ -1343,6 +1352,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         failed = false
         loading = true
         player.media = VLCMedia(url: url)
+        aspectOption.apply(to: player)
         player.play()
         TelepartySession.shared.opened(MediaItem(title: url.lastPathComponent, url: url))
     }
@@ -1412,6 +1422,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     func refresh() {
         guard url != nil else { return }
         let state = player.state
+        videoView.updateVideoGeometry(size: player.videoSize, aspectRatio: player.videoAspectRatio,
+                                      fillsContainer: player.videoFitMode == .larger)
         let length = Double(player.media?.length.intValue ?? 0)
         if length > 0 { durationMilliseconds = length }
         if !failed && (state == .error || (loading && Date().timeIntervalSince(openingSince) > 45 && !player.isPlaying)) {
@@ -1578,7 +1590,10 @@ private struct VLCVideoSurface: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: UIView, context: Context) {}
+    func updateUIView(_ view: UIView, context: Context) {
+        guard playback.videoView.superview === view else { return }
+        playback.videoView.stabilizeInlineLayout()
+    }
 
     static func dismantleUIView(_ view: UIView, coordinator: Playback) {
         // A previous host can be dismantled after the next host has already mounted.
