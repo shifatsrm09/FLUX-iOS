@@ -18,7 +18,7 @@ let package = Package(
     platforms: [.iOS(.v16)],
     products: [.library(name: "FLUX", targets: ["FLUX"])],
     targets: [
-        .target(name: "FLUX", dependencies: ["VLCKit"], resources: [.copy("Resources")]),
+        .target(name: "FLUX", dependencies: ["VLCKit"], path: "Sources", resources: [.copy("Resources")]),
         vlcTarget
     ]
 )
