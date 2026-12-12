@@ -70,12 +70,14 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         guard currentURL != nil, AVPictureInPictureController.isPictureInPictureSupported() else { return }
         pictureInPictureController?.stateChangeEventHandler = nil
         pictureInPictureController = controller
+        updateScreenAwake(rescan: true)
         let generation = pictureInPictureGeneration
         controller.stateChangeEventHandler = { [weak self] active in
             DispatchQueue.main.async {
                 guard let self, self.pictureInPictureGeneration == generation else { return }
                 guard self.pictureInPictureActive != active else { return }
                 self.pictureInPictureActive = active
+                self.updateScreenAwake(rescan: true)
                 if active {
                     self.videoView.holdInlineLayout(forPiP: true)
                     self.backgroundPause?.cancel()
@@ -92,7 +94,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func applicationPhaseChanged(_ phase: ScenePhase) {
         backgroundPause?.cancel()
-        if currentURL != nil { updateScreenAwake() }
+        if currentURL != nil { updateScreenAwake(rescan: true) }
         if phase == .active, TelepartySession.shared.active {
             TelepartySession.shared.resumeConnection()
             // The mini-player has no full-screen timer to trigger alignment.
@@ -144,7 +146,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     // VLC can keep reporting advancing timestamps after a remote pause.
     private var partyPausedTime: Double?
     private var milliseconds: Double { partyPausedTime ?? Double(player.time.intValue) }
-    private var isRunning: Bool { partyPausedTime == nil && player.isPlaying }
+    private var isRunning: Bool { !pauseRequested && partyPausedTime == nil && player.isPlaying }
     private var totalMilliseconds: Double {
         durationMilliseconds
     }
@@ -165,8 +167,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             self.partyPausedTime = playing ? nil : target
             if !playing {
                 self.player.pause()
-                self.updateScreenAwake()
+                self.updateScreenAwake(rescan: true)
                 self.playing = false
+                self.pictureInPictureController?.invalidatePlaybackState()
                 self.updatePausedProgress()
                 self.updateTimeLabels()
             }
@@ -182,7 +185,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     // MARK: - VLC state and transport controls
 
-    let player = VLCMediaPlayer()
+    // VLC 4's UIKit inhibitor also writes UIApplication.isIdleTimerDisabled.
+    // Use its "Never" setting so FLUX is the only owner of the idle timer.
+    let player = VLCMediaPlayer(options: ["--disable-screensaver=0"])
     @Published private(set) var loading = true
     @Published private(set) var failed = false
     @Published private(set) var playing = false
@@ -208,12 +213,14 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     // VLC can still report playback for a few callbacks after a pause request.
     private var pauseRequested = false
 
-    private func updateScreenAwake() {
-        let keepAwake = url != nil && !pauseRequested && !failed && isRunning && player.state != .paused
+    private func updateScreenAwake(rescan: Bool = false) {
+        let running = url != nil && !failed && isRunning && player.state == .playing
         let app = UIApplication.shared
-        if app.isIdleTimerDisabled != keepAwake {
-            app.isIdleTimerDisabled = keepAwake
+        let inline = running && app.applicationState == .active && !pictureInPictureActive
+        if app.isIdleTimerDisabled != inline {
+            app.isIdleTimerDisabled = inline
         }
+        videoView.setDisplayAwake(inline || (running && pictureInPictureActive), rescan: rescan)
     }
 
     private var openingSince = Date()
@@ -272,7 +279,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private func pauseLocally() {
         pauseRequested = true
         player.pause()
-        updateScreenAwake()
+        if playing { playing = false }
+        updateScreenAwake(rescan: true)
+        pictureInPictureController?.invalidatePlaybackState()
         storePosition()
     }
 
@@ -425,14 +434,14 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         if seekable != canSeek { seekable = canSeek }
         updateTimeLabels()
         if seekTarget == nil { finishPictureInPictureSeek() }
-        if changed || !periodic || pictureInPictureActive {
+        if changed || !periodic || (pictureInPictureActive && running) {
             pictureInPictureController?.invalidatePlaybackState()
         }
         if !periodic || now - lastTracks >= 1 {
             lastTracks = now
             refreshTracks()
         }
-        updateScreenAwake()
+        updateScreenAwake(rescan: !periodic)
         TelepartySession.shared.ready(!loading && !failed && seekable)
     }
 
@@ -499,7 +508,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         pendingPosition = 0
         player.delegate = nil
         player.stop()
-        updateScreenAwake()
+        updateScreenAwake(rescan: true)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 

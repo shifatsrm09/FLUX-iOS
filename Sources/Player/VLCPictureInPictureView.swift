@@ -12,6 +12,28 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
     private var settlement = InlineVideoLayout()
     private var nativeRatio: CGFloat?
 
+    // AVKit may move the sample-buffer layer away from the inline view in PiP.
+    // Keep weak references so pausing can still release its sleep assertion.
+    private let displays = NSHashTable<AVSampleBufferDisplayLayer>.weakObjects()
+    private var displayAwake = false
+
+    func setDisplayAwake(_ awake: Bool, rescan: Bool = false) {
+        guard rescan || awake != displayAwake else { return }
+        displayAwake = awake
+        findDisplays(in: layer)
+        for display in displays.allObjects where display.preventsDisplaySleepDuringVideoPlayback != awake {
+            display.preventsDisplaySleepDuringVideoPlayback = awake
+        }
+    }
+
+    private func findDisplays(in layer: CALayer) {
+        if let display = layer as? AVSampleBufferDisplayLayer {
+            displays.add(display)
+            return
+        }
+        for child in layer.sublayers ?? [] { findDisplays(in: child) }
+    }
+
     private(set) var returningFromPiP = false
 
     func holdInlineLayout(forPiP: Bool = false) {
@@ -150,6 +172,7 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
         CATransaction.setDisableActions(true)
         UIView.performWithoutAnimation {
             super.layoutSubviews()
+            setDisplayAwake(displayAwake, rescan: true)
             guard bounds.width > 0, bounds.height > 0 else { return }
             // Only resize VLC's top-level hosts. Its internal video layers retain
             // responsibility for aspect ratio, rotation, and PiP rendering.

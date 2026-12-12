@@ -140,16 +140,9 @@ struct VLCPlaylistIcon: View {
 
 struct VLCLockIcon: View {
     var body: some View {
-        ZStack {
-            Circle()
-                .trim(from: 0.12, to: 0.92)
-                .stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                .frame(width: 21, height: 21)
-                .rotationEffect(.degrees(-25))
-            Image(systemName: "lock.fill")
-                .font(.system(size: 9.5, weight: .bold))
-                .foregroundStyle(.white)
-        }
+        Image(systemName: "lock")
+            .font(.system(size: 18, weight: .regular))
+            .foregroundStyle(.white)
     }
 }
 

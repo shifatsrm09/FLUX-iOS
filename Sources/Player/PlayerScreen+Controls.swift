@@ -110,7 +110,6 @@ extension PlayerScreen {
                 HStack(spacing: 10) {
                     Button {
                         setPlayerLocked(true)
-                        showUnlockHint = false
                         hideControlsWorkItem?.cancel()
                     } label: {
                         VLCLockIcon()

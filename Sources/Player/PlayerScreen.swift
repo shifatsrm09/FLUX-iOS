@@ -22,7 +22,7 @@ struct PlayerScreen: View {
     @State var showMoreSheet = false
     @State private var subtitleError: String?
     @State var locked = false
-    @State var showUnlockHint = false
+    @State private var unlockHintID: UUID?
     @State var speed = Float(UserDefaults.standard.object(forKey: "defaultSpeed") as? Double ?? 1)
     @AppStorage("skipSeconds") var skipSeconds = 10
     @AppStorage("controlsTimeout") private var controlsTimeout = 4
@@ -227,12 +227,11 @@ struct PlayerScreen: View {
                 .padding(.horizontal, 14)
             }
 
-            if locked && showUnlockHint {
+            if locked, let hintID = unlockHintID {
                 VStack {
                     HStack {
                         Button {
                             setPlayerLocked(false)
-                            showUnlockHint = false
                             showControls = true
                             scheduleControlsAutoHide()
                         } label: {
@@ -246,6 +245,13 @@ struct PlayerScreen: View {
                     Spacer()
                 }
                 .padding(16)
+                .transition(.opacity)
+                .task(id: hintID) {
+                    do { try await Task.sleep(for: .seconds(3)) }
+                    catch { return }
+                    guard unlockHintID == hintID else { return }
+                    withAnimation(.easeOut(duration: 0.2)) { unlockHintID = nil }
+                }
             }
 
             if showPlaylist {
@@ -376,7 +382,9 @@ struct PlayerScreen: View {
 
     private func handleSingleTap() {
         if locked {
-            withAnimation(.easeInOut(duration: 0.2)) { showUnlockHint.toggle() }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                unlockHintID = unlockHintID == nil ? UUID() : nil
+            }
         } else {
             withAnimation(.easeInOut(duration: 0.2)) { showControls.toggle() }
             if showControls {
@@ -477,6 +485,7 @@ struct PlayerScreen: View {
     }
 
     func setPlayerLocked(_ value: Bool) {
+        unlockHintID = nil
         locked = value
         updateOrientationPolicy(locked: value)
     }
