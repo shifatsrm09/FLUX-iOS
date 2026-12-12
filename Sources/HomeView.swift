@@ -208,7 +208,7 @@ struct HomeView: View {
                         }
                         categories(server.rawValue, server.categories, kind: server.kind)
                     } else {
-                        SearchResultsView(query: query, server: server, store: searchStore, play: play, actions: actions)
+                        SearchResultsView(query: query, server: server, store: searchStore, play: play, actions: actions, openFolder: openBrowseFolder)
                     }
                     }
                     .listStyle(.plain)
@@ -229,7 +229,7 @@ struct HomeView: View {
                 }
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: MediaItem.self) { item in
-                    CatalogFolder(item: item, play: play, actions: actions)
+                    CatalogFolder(item: item, play: play, actions: actions, openFolder: openBrowseFolder)
                 }
             }
             .tabItem { Label("Browse", systemImage: "rectangle.grid.2x2") }
@@ -449,9 +449,17 @@ struct HomeView: View {
                          kind: .circleCategory)
     }
 
+    private func openBrowseFolder(_ item: MediaItem) {
+        searchFocused = false
+        browsePath.append(item)
+    }
+
     private func categories(_ title: String, _ categories: [Catalog.Category], kind: MediaItem.Kind) -> some View {
         Section(title) {
-            rows(categories.map { MediaItem(title: $0.name, url: $0.url, kind: kind, detail: $0.group) })
+            ForEach(categories) { category in
+                let item = MediaItem(title: category.name, url: category.url, kind: kind, detail: category.group)
+                MediaRow(item: item, play: play, actions: actions, openFolder: openBrowseFolder)
+            }
         }
     }
 
@@ -617,11 +625,22 @@ struct MediaRow: View {
     let item: MediaItem
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
+    var openFolder: ((MediaItem) -> Void)? = nil
 
     var body: some View {
         Group {
             if item.kind == .video {
                 Button { play(item) } label: { label }
+            } else if let openFolder {
+                Button { openFolder(item) } label: {
+                    HStack {
+                        label
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             } else {
                 NavigationLink {
                     CatalogFolder(item: item, play: play, actions: actions)
@@ -651,6 +670,7 @@ struct CatalogFolder: View {
     let item: MediaItem
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
+    var openFolder: ((MediaItem) -> Void)? = nil
     @State private var items: [MediaItem]?
     @State private var error = false
     @State private var query = ""
@@ -678,7 +698,7 @@ struct CatalogFolder: View {
                                 MediaItem.EpisodeReference(title: $0.title, url: $0.url, season: $0.detail)
                             }
                             play(selected)
-                        }, actions: actions)
+                        }, actions: actions, openFolder: openFolder)
                     }
                 }
                 .searchable(text: $query, prompt: "Filter this listing")

@@ -164,6 +164,7 @@ struct SearchResultsView: View {
     @ObservedObject var store: SearchStore
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
+    var openFolder: ((MediaItem) -> Void)? = nil
     var body: some View {
         Group {
             if store.loading { ProgressView("Searching " + server.rawValue) }
@@ -175,7 +176,9 @@ struct SearchResultsView: View {
             if server == .dhaka {
                 DhakaSearchCards(items: store.items, play: play, actions: actions)
             } else {
-                ForEach(store.items) { MediaRow(item: $0, play: play, actions: actions) }
+                ForEach(store.items) { item in
+                    MediaRow(item: item, play: play, actions: actions, openFolder: openFolder)
+                }
             }
         }
         .task(id: query + server.rawValue) {
