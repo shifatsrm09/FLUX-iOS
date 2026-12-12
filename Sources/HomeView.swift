@@ -59,7 +59,7 @@ struct HomeView: View {
                 .tabItem { Label("Library", systemImage: "film.stack") }
                 .tag(2)
 
-            NavigationStack { SettingsScreen(offline: offline) }
+            NavigationStack { SettingsScreen(offline: offline, play: play) }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(3)
         }

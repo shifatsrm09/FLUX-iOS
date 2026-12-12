@@ -1,4 +1,5 @@
 import UIKit
+import AVFoundation
 import VLCKit
 
 /// Conformance lets VLC supply its native sample-buffer PiP output.
@@ -11,7 +12,13 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
     private var settlement = InlineVideoLayout()
     private var nativeRatio: CGFloat?
 
-    func holdInlineLayout() {
+    private(set) var returningFromPiP = false
+
+    func holdInlineLayout(forPiP: Bool = false) {
+        if forPiP {
+            returningFromPiP = true
+            (superview as? VLCVideoContainer)?.coverForPiP()
+        }
         cancelRestore()
         holdsInlineLayout = true
     }
@@ -19,8 +26,10 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
     private func cancelRestore() {
         restoreLink?.invalidate()
         restoreLink = nil
-        settlement = InlineVideoLayout()
+        settlement = InlineVideoLayout(returningFromPiP: returningFromPiP)
     }
+
+    @objc private func becameActive(_ notification: Notification) { restoreInlineLayout() }
 
     func restoreInlineLayout() {
         guard holdsInlineLayout, restoreLink == nil, window != nil,
@@ -47,34 +56,30 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
             cancelRestore() // The next nonzero host layout restarts settlement.
             return
         }
-        // Model bounds can be final while the visible host is still scaling.
-        let moving = host.layer.presentation().map {
-            !InlineVideoLayout.matchesWindow($0.bounds.size, window: size) ||
-            !CATransform3DEqualToTransform($0.transform, host.layer.transform)
-        } ?? false
-        let ready = settlement.ready(size, window: window.bounds.size,
-                                     interval: link.targetTimestamp - link.timestamp, moving: moving)
-        if ready {
-            cancelRestore()
-            holdsInlineLayout = false
-        }
-        if ready || InlineVideoLayout.matchesWindow(size, window: window.bounds.size) {
-            stabilizeInlineLayout()
-            // Disabling implicit animations doesn't remove a bounds animation
-            // already running on the returning inline host. Leave AVKit alone.
-            for view in [self as UIView] + subviews {
-                for key in view.layer.animationKeys() ?? [] {
-                    guard let animation = view.layer.animation(forKey: key) as? CAPropertyAnimation,
-                          let path = animation.keyPath,
-                          ["bounds", "position", "transform"].contains(where: { path == $0 || path.hasPrefix($0 + ".") })
-                    else { continue }
-                    view.layer.removeAnimation(forKey: key)
-                }
-            }
-        }
+        // Let VLC finish its own animations under the cover. Cancelling a
+        // running bounds animation can itself cause a one-frame size jump.
+        let moving = Self.isTransitioning(host.layer)
+        guard settlement.ready(size, window: window.bounds.size,
+                               interval: link.targetTimestamp - link.timestamp, moving: moving) else { return }
+        holdsInlineLayout = false
+        let reveal = returningFromPiP
+        returningFromPiP = false
+        cancelRestore()
+        stabilizeInlineLayout()
+        if reveal { host.revealAfterPiP(animated: true) }
+    }
+
+    private static func isTransitioning(_ layer: CALayer) -> Bool {
+        if #available(iOS 17.4, *), let display = layer as? AVSampleBufferDisplayLayer, !display.isReadyForDisplay { return true }
+        if let visible = layer.presentation(),
+           visible.bounds != layer.bounds || visible.position != layer.position ||
+           !CATransform3DEqualToTransform(visible.transform, layer.transform) { return true }
+        return layer.sublayers?.contains(where: { isTransitioning($0) }) == true
     }
 
     func resetInlineLayout() {
+        returningFromPiP = false
+        (superview as? VLCVideoContainer)?.revealAfterPiP(animated: false)
         cancelRestore()
         holdsInlineLayout = false
         nativeRatio = nil
@@ -112,6 +117,9 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
         // The container applies real bounds in one non-animated layout pass.
         // UIKit autoresizing would also resize us through PiP's transient bounds.
         autoresizingMask = []
+        // ScenePhase may become active before UIApplication does.
+        NotificationCenter.default.addObserver(self, selector: #selector(becameActive(_:)),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("Use init(playback:)") }
@@ -183,6 +191,24 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
 /// Keeps the same VLC drawable and never sends it a temporary zero-sized frame.
 final class VLCVideoContainer: UIView {
     private let videoView: VLCPictureInPictureView
+    // A sibling keeps the VLC drawable live and leaves system PiP untouched.
+    private let cover = UIView()
+
+    func coverForPiP() {
+        cover.layer.removeAllAnimations()
+        cover.alpha = 1
+    }
+
+    func revealAfterPiP(animated: Bool) {
+        guard animated, !UIAccessibility.isReduceMotionEnabled else {
+            cover.layer.removeAllAnimations()
+            cover.alpha = 0
+            return
+        }
+        UIView.animate(withDuration: 0.12, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            self.cover.alpha = 0
+        }
+    }
 
     init(videoView: VLCPictureInPictureView) {
         self.videoView = videoView
@@ -191,6 +217,12 @@ final class VLCVideoContainer: UIView {
         clipsToBounds = true
         videoView.removeFromSuperview()
         addSubview(videoView)
+        cover.backgroundColor = .black
+        cover.isUserInteractionEnabled = false
+        cover.alpha = videoView.returningFromPiP ? 1 : 0
+        cover.frame = bounds
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(cover)
     }
 
     required init?(coder: NSCoder) { fatalError("Use init(videoView:)") }

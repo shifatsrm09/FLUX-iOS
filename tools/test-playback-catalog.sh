@@ -7,7 +7,7 @@ source tools/env.sh
     sed -n '/^struct PosterInfo {/,/^}/p' Sources/Catalog/PosterArtwork.swift
     sed -n '/^extension String {/,/^}/p' Sources/FLUXApp.swift
     sed 's/URLSession.shared.data(for: request)/fixture(request)/g' Sources/Catalog/{Catalog,Providers}.swift
-    cat Sources/Player/{EpisodePlaylist,PlaybackHistory,RefreshThrottle}.swift Sources/HomeMediaCache.swift
+    cat Sources/Player/{EpisodePlaylist,PlaybackHistory,RefreshThrottle,EnglishTrack}.swift Sources/HomeMediaCache.swift
     sed -n '/^struct SearchRequest:/,/^struct SearchResultsView:/p' Sources/Library/ManagementScreens.swift | sed '$d'
     echo 'struct Preview { let durationMilliseconds: Double; let elapsed = "0:00"'
     sed -n '/    func scrubPreview(/,/^}/p' Sources/Player/Playback.swift
@@ -61,6 +61,20 @@ func video(_ name: String, _ id: Int, _ season: String? = nil, _ series: String?
     MediaItem(title: name, url: URL(fileURLWithPath: "/FLUX Downloads/\(id).mkv"), posterTitle: series, detail: season)
 }
 func testPlayback() throws {
+    func track(_ name: String, _ language: String? = nil, selected: Bool = false) -> EnglishTrack {
+        EnglishTrack(name: name, language: language, selected: selected)
+    }
+    let original = track("Original", "ja", selected: true)
+    let forced = track("English Signs & Songs", "eng", selected: true)
+    let commentary = track("Director Commentary", "en-US")
+    let full = track("Track 3", "ENG")
+    precondition(EnglishTrack.preferred(in: [original, commentary, full]) == 2)
+    precondition(EnglishTrack.preferred(in: [forced, track("English", "und")]) == 1)
+    precondition(EnglishTrack.preferred(in: [original, track("[EN] 5.1")]) == 1)
+    precondition(EnglishTrack.preferred(in: [original, track("English commentary", "de")]) == nil)
+    precondition(EnglishTrack.preferred(in: [original, forced]) == 1)
+    precondition(EnglishTrack.preferred(in: [original, track("Bengali")]) == nil)
+    print("PASS: English language tags, track labels, commentary, partial captions and missing English")
     let first = video("Dexter.S01E01",1), second = video("Dexter S1E2",2)
     let other = video("Dexter New Blood S01E03",3), movie = video("Dexter (2026)",4)
     let all = [other, second, movie, first, video("Dexter S02E01",5),video("Dexter S01E10",6)]

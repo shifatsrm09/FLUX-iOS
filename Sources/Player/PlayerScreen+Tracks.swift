@@ -52,8 +52,7 @@ extension PlayerScreen {
                                     VStack(spacing: 2) {
                                         ForEach(Array(playback.audioTracks.enumerated()), id: \.offset) { entry in
                                             Button {
-                                                entry.element.isSelectedExclusively = true
-                                                playback.refresh()
+                                                playback.selectAudio(entry.element)
                                             } label: {
                                                 HStack {
                                                     Text(entry.element.trackName)

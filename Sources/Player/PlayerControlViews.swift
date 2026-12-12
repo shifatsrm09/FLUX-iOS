@@ -97,31 +97,27 @@ struct VLCVerticalBar: View {
 
 struct VLCRotateIcon: View {
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 2.5)
-                .stroke(.white, lineWidth: 1.5)
-                .frame(width: 15, height: 11)
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(.white)
-                .opacity(0.001)
-            Path { path in
-                // Top-right curved arrow
-                path.move(to: CGPoint(x: 13, y: 2))
-                path.addQuadCurve(to: CGPoint(x: 19, y: 7), control: CGPoint(x: 18, y: 2))
-                path.move(to: CGPoint(x: 17, y: 5.5))
-                path.addLine(to: CGPoint(x: 19, y: 7.5))
-                path.addLine(to: CGPoint(x: 20.5, y: 5))
-                // Bottom-left curved arrow
-                path.move(to: CGPoint(x: 8, y: 18))
-                path.addQuadCurve(to: CGPoint(x: 2, y: 13), control: CGPoint(x: 3, y: 18))
-                path.move(to: CGPoint(x: 0.5, y: 15))
-                path.addLine(to: CGPoint(x: 2, y: 12.5))
-                path.addLine(to: CGPoint(x: 4, y: 14.5))
-            }
-            .stroke(.white, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
-            .frame(width: 21, height: 20)
+        Canvas { context, size in
+            let scale = min(size.width, size.height) / 432
+            context.translateBy(x: size.width / 2, y: size.height / 2)
+            context.scaleBy(x: scale, y: scale)
+
+            var arrow = Path()
+            arrow.addArc(center: .zero, radius: 190, startAngle: .degrees(109),
+                         endAngle: .degrees(251), clockwise: false)
+            arrow.move(to: CGPoint(x: -111, y: -198))
+            arrow.addLine(to: CGPoint(x: -61, y: -180))
+            arrow.addLine(to: CGPoint(x: -80, y: -130))
+            let stroke = StrokeStyle(lineWidth: 33, lineCap: .round, lineJoin: .round)
+            context.stroke(arrow, with: .foreground, style: stroke)
+            context.rotate(by: .degrees(180))
+            context.stroke(arrow, with: .foreground, style: stroke)
+
+            context.rotate(by: .degrees(37))
+            let phone = CGRect(x: -70, y: -117, width: 140, height: 234)
+            context.fill(Path(roundedRect: phone, cornerRadius: 17), with: .foreground)
         }
+        .frame(width: 18, height: 18)
     }
 }
 

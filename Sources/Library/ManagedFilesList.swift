@@ -4,6 +4,7 @@ import SwiftUI
 struct ManagedFilesList: View {
     @ObservedObject var offline: OfflineLibrary
     var completedOnly = true
+    var includeCache = true
     var query = ""
     var play: ((MediaItem) -> Void)? = nil
     @Binding var libraryTarget: UUID?
@@ -18,6 +19,7 @@ struct ManagedFilesList: View {
 
     private var visible: [DownloadRecord] {
         let records = offline.records.filter {
+            (includeCache || !$0.cached) &&
             (completedOnly ? offline.localItem($0.id) != nil : !$0.item.url.isFileURL) &&
             (query.isEmpty || $0.item.title.localizedCaseInsensitiveContains(query))
         }
@@ -28,7 +30,7 @@ struct ManagedFilesList: View {
         return active + sorted.filter { $0.status != "Downloading" }
     }
     private var chosen: [DownloadRecord] {
-        offline.records.filter { selected.contains($0.id) && (completedOnly || $0.file == nil) }
+        offline.records.filter { selected.contains($0.id) && (includeCache || !$0.cached) && (completedOnly || $0.file == nil) }
     }
     var body: some View {
         let visible = self.visible
@@ -243,7 +245,8 @@ private struct TransferStatus: View {
     }
 
     private func label(_ bytes: Int64) -> some View {
-        Text("\(record.status) · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
+        let status = record.cached && record.file != nil ? "Viewing cache" : record.status
+        return Text("\(status) · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
             .font(.caption).foregroundStyle(.secondary)
     }
 }

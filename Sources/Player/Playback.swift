@@ -77,7 +77,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 guard self.pictureInPictureActive != active else { return }
                 self.pictureInPictureActive = active
                 if active {
-                    self.videoView.holdInlineLayout()
+                    self.videoView.holdInlineLayout(forPiP: true)
                     self.backgroundPause?.cancel()
                 } else {
                     if UIApplication.shared.applicationState == .active {
@@ -202,6 +202,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var seekIssuedAt: Date?
     private var durationMilliseconds = 0.0
     private var lastPosition = 0.0
+    private var audioChoiceMade = false
     private var subtitleChoiceMade = false
     private var bufferProgress = 1.0
     // VLC can still report playback for a few callbacks after a pause request.
@@ -228,6 +229,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         subtitleTracks = []
         audioSignature = []
         subtitleSignature = []
+        audioChoiceMade = false
         subtitleChoiceMade = false
         player.delegate = self
         pauseRequested = false
@@ -341,6 +343,12 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
     }
 
+    func selectAudio(_ track: VLCMediaPlayer.Track) {
+        audioChoiceMade = true
+        track.isSelectedExclusively = true
+        refresh()
+    }
+
     func selectSubtitle(_ track: VLCMediaPlayer.Track?) {
         subtitleChoiceMade = true
         if let track { track.isSelectedExclusively = true }
@@ -364,16 +372,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     private var updates = RefreshThrottle()
     private var lastTracks = -Double.infinity
-    private struct TrackState: Equatable {
-        let name: String
-        let selected: Bool
-        init(_ track: VLCMediaPlayer.Track) {
-            name = track.trackName
-            selected = track.isSelected
-        }
-    }
-    private var audioSignature: [TrackState] = []
-    private var subtitleSignature: [TrackState] = []
+    private var audioSignature: [EnglishTrack] = []
+    private var subtitleSignature: [EnglishTrack] = []
 
     func refresh(periodic: Bool = false) {
         let now = ProcessInfo.processInfo.systemUptime
@@ -439,23 +439,30 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private func refreshTracks() {
         let audio = player.audioTracks
         let subtitles = player.textTracks
-        let audioState = audio.map(TrackState.init)
-        let subtitleState = subtitles.map(TrackState.init)
+        func describe(_ track: VLCMediaPlayer.Track) -> EnglishTrack {
+            EnglishTrack(name: track.trackName, language: track.language, selected: track.isSelected)
+        }
+        // Reconsider automatic choices as VLC discovers tracks or language tags.
+        // A manual override applies only to its own track type for this video.
+        let audioState = audio.map(describe)
+        let subtitleState = subtitles.map(describe)
         if audioSignature != audioState {
             audioSignature = audioState
             audioTracks = audio
+            if !audioChoiceMade, audio.count > 1,
+               UserDefaults.standard.object(forKey: "preferEnglishAudio") as? Bool ?? true,
+               let index = EnglishTrack.preferred(in: audioState), !audioState[index].selected {
+                audio[index].isSelectedExclusively = true
+            }
         }
         if subtitleSignature != subtitleState {
             subtitleSignature = subtitleState
             subtitleTracks = subtitles
-        }
-        if !subtitleChoiceMade, UserDefaults.standard.object(forKey: "preferDialogue") as? Bool ?? true,
-           let track = subtitleTracks.first(where: {
-               let name = $0.trackName.lowercased()
-               return name.contains("english") && !name.contains("sign") && !name.contains("song")
-           }) {
-            track.isSelectedExclusively = true
-            subtitleChoiceMade = true
+            if !subtitleChoiceMade,
+               UserDefaults.standard.object(forKey: "preferDialogue") as? Bool ?? true,
+               let index = EnglishTrack.preferred(in: subtitleState), !subtitleState[index].selected {
+                subtitles[index].isSelectedExclusively = true
+            }
         }
     }
 

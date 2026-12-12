@@ -2,16 +2,35 @@ import SwiftUI
 
 struct SettingsScreen: View {
     @ObservedObject var offline: OfflineLibrary
+    let play: (MediaItem) -> Void
     @AppStorage("activeServer") private var server = MediaServer.dhaka.rawValue
-    @AppStorage("defaultSpeed") private var speed = 1.0
-    @AppStorage("skipSeconds") private var skip = 10
     @AppStorage("subtitleLanguage") private var language = "en"
 
     var body: some View {
+        VStack(spacing: 0) {
+            Text("Settings")
+                .font(.title2.bold())
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 36)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .accessibilityAddTraits(.isHeader)
+
+            if #available(iOS 17, *) {
+                settingsList.contentMargins(.top, 0, for: .scrollContent)
+            } else {
+                settingsList
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var settingsList: some View {
         List {
             Section("Watching") {
                 NavigationLink { PlaybackSettings() } label: {
-                    row("Playback", "play", "\(speed.formatted())× · \(skip)s")
+                    row("Playback", "play")
                 }
                 NavigationLink { SubtitleSettings() } label: {
                     row("Subtitles", "captions.bubble", language.uppercased())
@@ -24,7 +43,7 @@ struct SettingsScreen: View {
                 NavigationLink { ServerSettings() } label: {
                     row("Media Servers", "server.rack", server)
                 }
-                NavigationLink { StorageSettings(offline: offline) } label: {
+                NavigationLink { StorageSettings(offline: offline, play: play) } label: {
                     row("Downloads & Storage", "arrow.down.circle", fileSize(offline.storageBytes))
                 }
                 NavigationLink { HistorySettings() } label: {
@@ -33,13 +52,13 @@ struct SettingsScreen: View {
             }
             Section {
                 LabeledContent("FLUX", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "iOS")
+            } header: {
+                Text("About")
             } footer: {
                 Text("Playback powered by VideoLAN VLCKit")
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.large)
     }
 
     private func row(_ title: String, _ icon: String, _ value: String = "") -> some View {
@@ -66,6 +85,7 @@ struct SettingsScreen: View {
 }
 
 private struct PlaybackSettings: View {
+    @AppStorage("preferEnglishAudio") private var englishAudio = true
     @AppStorage("autoplayNext") private var autoplay = true
     @AppStorage("resumePlayback") private var resume = true
     @AppStorage("defaultSpeed") private var speed = 1.0
@@ -85,6 +105,9 @@ private struct PlaybackSettings: View {
                 }
             } footer: {
                 Text("Teleparty uses the room’s position and plays at 1×.")
+            }
+            Section("Audio") {
+                Toggle("Prefer English audio", isOn: $englishAudio)
             }
             Section("Controls") {
                 Picker("Skip interval", selection: $skip) {
@@ -108,7 +131,7 @@ private struct SubtitleSettings: View {
     var body: some View {
         Form {
             Section("Embedded tracks") {
-                Toggle("Prefer English dialogue", isOn: $dialogue)
+                Toggle("Prefer English subtitles", isOn: $dialogue)
             }
             Section {
                 TextField("Language code", text: $language)
@@ -150,6 +173,7 @@ private func fileSize(_ bytes: Int64) -> String {
 
 private struct StorageSettings: View {
     @ObservedObject var offline: OfflineLibrary
+    let play: (MediaItem) -> Void
     @AppStorage("cellularDownloads") private var cellular = false
     @AppStorage("viewingCache") private var cache = false
     @AppStorage("cacheLimitGB") private var limit = 10
@@ -162,9 +186,17 @@ private struct StorageSettings: View {
     var body: some View {
         Form {
             Section("On this device") {
-                LabeledContent("Library files", value: fileSize(offline.storageBytes - cached))
+                NavigationLink {
+                    StorageFiles(offline: offline, includeCache: false, play: play)
+                } label: {
+                    LabeledContent("Library files", value: fileSize(offline.storageBytes - cached))
+                }
                 LabeledContent("Viewing cache", value: fileSize(cached))
-                LabeledContent("Total", value: fileSize(offline.storageBytes)).fontWeight(.semibold)
+                NavigationLink {
+                    StorageFiles(offline: offline, includeCache: true, play: play)
+                } label: {
+                    LabeledContent("Total", value: fileSize(offline.storageBytes)).fontWeight(.semibold)
+                }
             }
             Section("Downloads") {
                 Toggle("Use cellular for new downloads", isOn: $cellular)
@@ -184,10 +216,29 @@ private struct StorageSettings: View {
                 Text("Streaming saves a full copy when caching is on. The oldest cached videos are removed on the next completed download if the limit is exceeded. Manual downloads and imports are kept.")
             }
         }
+        .onAppear { offline.reloadLibrary() }
         .navigationTitle("Downloads & Storage").navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Remove cached videos and cancel cache transfers?", isPresented: $clear, titleVisibility: .visible) {
             Button("Clear viewing cache", role: .destructive) { offline.clearCache() }
         }
+    }
+}
+
+private struct StorageFiles: View {
+    @ObservedObject var offline: OfflineLibrary
+    let includeCache: Bool
+    let play: (MediaItem) -> Void
+    @State private var query = ""
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        ManagedFilesList(offline: offline, includeCache: includeCache, query: query,
+                         play: play, libraryTarget: .constant(nil))
+            .navigationTitle(includeCache ? "All stored files" : "Library files")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Search files")
+            .onAppear { offline.reloadLibrary() }
+            .onChange(of: phase) { if $0 == .active { offline.reloadLibrary() } }
     }
 }
 
