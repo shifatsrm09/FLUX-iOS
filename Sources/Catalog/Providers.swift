@@ -34,6 +34,38 @@ extension Catalog {
         return data
     }
 
+    // h5ai matches a regular expression on the server. Allow title separators
+    // between characters even when the user types a single joined word.
+    static func dhakaSearchPattern(_ query: String, allowTypo: Bool = false) -> String? {
+        let separators = CharacterSet(charactersIn: "- ._’'():&+–—,!?").union(.whitespacesAndNewlines)
+        let parts = query.components(separatedBy: separators).joined()
+        guard !parts.isEmpty else { return nil }
+        let gap = "[- ._’'():&+–—,!?]*"
+        let letters = parts.map { NSRegularExpression.escapedPattern(for: String($0)) }
+        guard allowTypo else { return letters.joined(separator: gap) }
+        // One edit per title. Bound regex size and keep episode numbers exact.
+        guard (5...24).contains(letters.count), parts.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+              parts.filter({ $0.isLetter }).count >= 4 else { return nil }
+        var alternatives = Set<String>()
+        for i in letters.indices where letters[i].first?.isLetter == true {
+            var variant = letters
+            // A typed letter can be extra or replace a different letter.
+            variant[i] = "[a-z]?"
+            alternatives.insert(variant.joined(separator: gap))
+            if i > 0 {
+                variant = letters
+                variant.insert("[a-z]", at: i)
+                alternatives.insert(variant.joined(separator: gap))
+                if letters[i - 1].first?.isLetter == true && letters[i - 1] != letters[i] {
+                    variant = letters
+                    variant.swapAt(i - 1, i)
+                    alternatives.insert(variant.joined(separator: gap))
+                }
+            }
+        }
+        return "(?:" + alternatives.sorted().joined(separator: "|") + ")"
+    }
+
     static func h5ai(_ url: URL, query: String?) async throws -> [MediaItem] {
         // The desktop posts each search to the category URL itself. `href`
         // remains the encoded category path in the JSON payload.
@@ -43,7 +75,7 @@ extension Catalog {
         let key = query == nil ? "items" : "search"
         var options: [String: Any] = ["href": URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path]
         if let query {
-            options["pattern"] = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            options["pattern"] = query
             options["ignorecase"] = true
         } else { options["what"] = 1 }
         request.httpBody = try JSONSerialization.data(withJSONObject: ["action": "get", key: options])
@@ -109,24 +141,129 @@ extension Catalog {
         switch server {
         case .dhaka:
             let roots = category.map { [$0] } ?? dhaka
-            let outcome = await withTaskGroup(of: Result<[MediaItem], Error>.self) { group in
-                for root in roots {
+            guard let exact = dhakaSearchPattern(query) else { return [] }
+            func fetch(_ pattern: String) async -> ([MediaItem], Set<String>) {
+                await withTaskGroup(of: (String, [MediaItem]?).self) { group in
+                    for root in roots {
+                        group.addTask {
+                            (root.id, try? await h5ai(root.url, query: pattern))
+                        }
+                    }
+                    var results: [MediaItem] = []
+                    var failures = Set<String>()
+                    for await (id, items) in group {
+                        if let items { results += items } else { failures.insert(id) }
+                    }
+                    return (results, failures)
+                }
+            }
+            var (results, failures) = await fetch(exact)
+            try Task.checkCancellation()
+            if results.isEmpty, failures.count < roots.count,
+               let fuzzy = dhakaSearchPattern(query, allowTypo: true) {
+                let retry = await fetch(fuzzy)
+                try Task.checkCancellation()
+                results = retry.0
+                failures.formUnion(retry.1)
+            }
+            if !failures.isEmpty { throw CatalogSearchError.partial(unique(results), failures.count) }
+            return unique(results)
+        case .circle, .icc:
+            return try await tolerantSearch(query, server: server)
+        }
+    }
+
+    private static func tolerantSearch(_ query: String, server: MediaServer) async throws -> [MediaItem] {
+        let words = query.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let key = words.joined()
+        guard !key.isEmpty else { return [] }
+        var requested = Set<String>()
+        var candidates: [MediaItem] = []
+        var failure: Error?
+        var succeeded = false
+        func collect(_ terms: [String]) async throws {
+            let fresh = terms.filter { !$0.isEmpty && requested.insert($0.lowercased()).inserted }
+            try Task.checkCancellation()
+            await withTaskGroup(of: Result<[MediaItem], Error>.self) { group in
+                for term in fresh {
                     group.addTask {
-                        do { return .success(try await h5ai(root.url, query: query)) }
+                        do { return .success(try await providerSearch(term, server: server)) }
                         catch { return .failure(error) }
                     }
                 }
-                var results: [MediaItem] = []
-                var failures = 0
                 for await result in group {
-                    switch result { case .success(let items): results += items; case .failure: failures += 1 }
+                    switch result {
+                    case .success(let items): succeeded = true; candidates += items
+                    case .failure(let error): failure = error
+                    }
                 }
-                return (results, failures)
             }
-            let results = outcome.0
-            let failures = outcome.1
-            if failures > 0 { throw CatalogSearchError.partial(unique(results), failures) }
-            return unique(results)
+            try Task.checkCancellation()
+        }
+        func exactMatches() -> [MediaItem] {
+            unique(candidates.filter { $0.title.lowercased().filter { $0.isLetter || $0.isNumber }.contains(key) })
+        }
+        // The providers cap their result lists. Probe a prefix to discover word
+        // boundaries even when the original spelling already returned a few hits.
+        try await collect([query])
+        let directMiss = candidates.isEmpty
+        var terms = [key, words.joined(separator: " "), words.joined(separator: "-")]
+        if key.count >= 5 { terms.append(String(key.prefix(4))) }
+        try await collect(terms)
+        var splits = Set<Int>()
+        for item in candidates {
+            for word in item.title.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                where word.count >= 2 && word.count < key.count && key.hasPrefix(word) {
+                splits.insert(word.count)
+            }
+        }
+        for index in splits.sorted(by: >).prefix(2) {
+            let left = String(key.prefix(index)), right = String(key.dropFirst(index))
+            try await collect([left + " " + right, left + "-" + right])
+        }
+        let exact = exactMatches()
+        if !succeeded, let failure { throw failure }
+        guard exact.isEmpty || directMiss, let pattern = dhakaSearchPattern(key, allowTypo: true) else { return exact }
+        let matcher = try NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+        func nearby() -> [MediaItem] {
+            unique(candidates.filter { item in
+                let title = item.title.filter { $0.isLetter || $0.isNumber }
+                return matcher.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)) != nil
+            })
+        }
+        try await collect([String(key.prefix(3)), String(key.suffix(4)), String(key.dropFirst().prefix(5))])
+        if nearby().isEmpty {
+            // Recover a mistyped first word when the short probes hit the result cap.
+            let prefix = Array(key.prefix(7))
+            try await collect(prefix.indices.map { i in
+                var letters = prefix
+                letters.remove(at: i)
+                return String(letters)
+            })
+        }
+        // Use the spelling found in actual titles to retrieve more than the
+        // first page of broad prefix matches. Never recurse into typo search.
+        for item in nearby() {
+            let title = item.title.lowercased().filter { $0.isLetter || $0.isNumber }
+            guard let match = matcher.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+                  let range = Range(match.range, in: title) else { continue }
+            let corrected = String(title[range])
+            guard corrected != key else { continue }
+            let tokens = item.title.lowercased().split { !$0.isLetter && !$0.isNumber }
+            if let first = tokens.first(where: { $0.count >= 2 && $0.count < corrected.count && corrected.hasPrefix($0) }) {
+                let rest = String(corrected.dropFirst(first.count))
+                try await collect([corrected, String(first) + " " + rest, String(first) + "-" + rest])
+            } else { try await collect([corrected]) }
+            break
+        }
+        let recovered = exactMatches()
+        let ids = Set(recovered.map(\.url))
+        return recovered + nearby().filter { !ids.contains($0.url) }
+    }
+
+    private static func providerSearch(_ query: String, server: MediaServer) async throws -> [MediaItem] {
+        switch server {
+        case .dhaka: return []
         case .circle:
             var url = URLComponents(string: "http://new.circleftp.net:5000/api/posts")!
             url.queryItems = [URLQueryItem(name: "searchTerm", value: query)]

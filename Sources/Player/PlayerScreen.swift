@@ -1316,7 +1316,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             return (self.milliseconds, self.totalMilliseconds, self.isRunning)
         }
         TelepartySession.shared.applyPlayback = { [weak self] time, playing in
-            guard let self, self.player.isSeekable else { return }
+            guard let self, self.currentURL != nil, time.isFinite,
+                  !playing || self.player.isSeekable else { return }
             self.applyingParty = true
             self.pendingPosition = 0
             self.seekTarget = nil
@@ -1329,7 +1330,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 self.updatePausedProgress()
                 self.updateTimeLabels()
             }
-            self.player.time = VLCTime(int: Int32(target))
+            if self.player.isSeekable { self.player.time = VLCTime(int: Int32(target)) }
             if playing { self.player.play() }
             self.applyingParty = false
         }

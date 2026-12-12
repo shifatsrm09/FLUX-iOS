@@ -291,6 +291,10 @@ final class TelepartySession: ObservableObject {
         timestamp = offset != nil || isHost ? rawTimestamp : hostNow
         if name == "pause" || name == "seek" { timestamp = hostNow; pendingHostTimestamp = nil }
         schedule?.cancel(); awaitingAlignment = true
+        // Freeze progress immediately, even while VLC is waiting for seek readiness.
+        if !playing, currentMedia != nil, currentMedia?.url == playerMedia?.url {
+            align()
+        }
         let delay = name == "play" ? min(2, max(0, (timestamp - hostNow) / 1000)) : 0
         if delay > 0 {
             let token = generation
