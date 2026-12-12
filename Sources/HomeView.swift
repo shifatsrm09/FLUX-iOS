@@ -17,6 +17,7 @@ struct HomeView: View {
     @State private var address = ""
     @State private var query = ""
     @State private var showSearch = false
+    @State private var requestSearchFocus = false
     @FocusState private var searchFocused: Bool
     @State private var selectedTab = 0
     @State private var browsePath = NavigationPath()
@@ -34,6 +35,7 @@ struct HomeView: View {
         TabView(selection: Binding(
             get: { selectedTab },
             set: { newTab in
+                dismissSearchKeyboard()
                 if newTab == 0 {
                     resetBrowseToInitialState()
                 }
@@ -46,9 +48,11 @@ struct HomeView: View {
                         Text("FLUX")
                             .font(.title2.bold())
                             .foregroundStyle(.primary)
-                        Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture { dismissSearchKeyboard() }
                         Button {
-                            searchFocused = false
+                            dismissSearchKeyboard()
                             showTeleparty = true
                         } label: {
                             Image(systemName: party.active || party.connecting ? "person.2.fill" : "person.2")
@@ -61,12 +65,12 @@ struct HomeView: View {
                         .accessibilityLabel("Teleparty")
                         Button {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                showSearch.toggle()
                                 if showSearch {
-                                    searchFocused = true
-                                } else {
-                                    searchFocused = false
+                                    dismissSearchKeyboard()
+                                    showSearch = false
                                     query = ""
+                                } else {
+                                    revealSearch()
                                 }
                             }
                         } label: {
@@ -80,9 +84,9 @@ struct HomeView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        if searchFocused { searchFocused = false }
+                    .background {
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture { dismissSearchKeyboard() }
                     }
 
                     if showSearch {
@@ -91,6 +95,14 @@ struct HomeView: View {
                                 .foregroundStyle(.secondary)
                             TextField("Search movies and shows", text: $query)
                                 .focused($searchFocused)
+                                .task(id: requestSearchFocus) {
+                                    guard requestSearchFocus else { return }
+                                    // Wait for the field to join the view hierarchy after a pull.
+                                    await Task.yield()
+                                    guard !Task.isCancelled, requestSearchFocus, showSearch else { return }
+                                    searchFocused = true
+                                    requestSearchFocus = false
+                                }
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .submitLabel(.search)
@@ -109,12 +121,16 @@ struct HomeView: View {
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                         .padding(.horizontal, 16)
                         .padding(.bottom, 6)
+                        .background {
+                            Color.clear.contentShape(Rectangle())
+                                .onTapGesture { dismissSearchKeyboard() }
+                        }
                         .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
                     List {
                     if showSearch {
-                    SearchServerPicker(serverName: $serverName) { searchFocused = false }
+                    SearchServerPicker(serverName: $serverName) { dismissSearchKeyboard() }
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -213,17 +229,11 @@ struct HomeView: View {
                     }
                     .listStyle(.plain)
                     .refreshable {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                            showSearch = true
-                        }
-                        searchFocused = true
+                        await MainActor.run { revealSearch() }
                     }
                     .scrollDismissesKeyboard(.interactively)
-                    .simultaneousGesture(
-                        TapGesture().onEnded {
-                            if searchFocused { searchFocused = false }
-                        }
-                    )
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { dismissSearchKeyboard() })
                     .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showSearch)
                     .animation(.easeInOut(duration: 0.2), value: serverName)
                 }
@@ -449,8 +459,18 @@ struct HomeView: View {
                          kind: .circleCategory)
     }
 
-    private func openBrowseFolder(_ item: MediaItem) {
+    private func revealSearch() {
+        showSearch = true
+        requestSearchFocus = true
+    }
+
+    private func dismissSearchKeyboard() {
+        requestSearchFocus = false
         searchFocused = false
+    }
+
+    private func openBrowseFolder(_ item: MediaItem) {
+        dismissSearchKeyboard()
         browsePath.append(item)
     }
 
@@ -605,7 +625,7 @@ private extension HomeView {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
             browsePath = NavigationPath()
             showSearch = false
-            searchFocused = false
+            dismissSearchKeyboard()
             query = ""
             showAllTopPicks = false
         }
