@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct PlayerScreen: View {
     @ObservedObject var party = TelepartySession.shared
     let item: MediaItem
+    let onEpisodeChange: (MediaItem) -> Void
     @State var episodes: [MediaItem] = []
     @State var currentItem: MediaItem?
     @State var searchSubtitle = false
@@ -295,8 +296,9 @@ struct PlayerScreen: View {
         .onAppear {
             updateOrientationPolicy(locked: locked)
             playback.attachParty()
-            if playback.currentURL != item.url {
-                playback.start(item.url)
+            let activeItem = currentItem ?? item
+            if playback.currentURL != activeItem.url {
+                playback.start(activeItem.url)
             }
             scheduleControlsAutoHide()
         }
@@ -333,8 +335,7 @@ struct PlayerScreen: View {
             playback.refresh()
             if playback.playing { playback.player.rate = party.active ? 1 : speed }
             if autoplayNext && (!party.active || party.isHost) && playback.finished, let next = nextEpisode {
-                currentItem = next
-                playback.start(next.url)
+                playEpisode(next)
             }
         }
         .onReceive(party.$requestedMedia) { media in

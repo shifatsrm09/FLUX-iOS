@@ -49,8 +49,7 @@ extension PlayerScreen {
                             ForEach(list) { ep in
                                 let isCurrent = ep.url == (currentItem ?? item).url
                                 Button {
-                                    currentItem = ep
-                                    playback.start(ep.url)
+                                    playEpisode(ep)
                                     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
                                         showPlaylist = false
                                     }
@@ -91,6 +90,20 @@ extension PlayerScreen {
             }
         }
         .zIndex(20)
+    }
+
+    func playEpisode(_ episode: MediaItem) {
+        var selected = episode
+        // Folder rows carry lightweight references. Restore the series context
+        // so resuming a card can rebuild the same episode sidebar.
+        if let references = item.episodes, references.contains(where: { $0.url == episode.url }) {
+            selected.episodes = references
+            selected.poster = selected.poster ?? item.poster
+            selected.posterTitle = selected.posterTitle ?? item.posterTitle
+        }
+        currentItem = selected
+        playback.start(selected.url)
+        onEpisodeChange(selected)
     }
 
     private var sortedEpisodes: [MediaItem] {

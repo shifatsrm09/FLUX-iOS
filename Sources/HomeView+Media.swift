@@ -44,11 +44,14 @@ extension HomeView {
         play(MediaItem(title: url.lastPathComponent.isEmpty ? "Stream" : url.lastPathComponent, url: url))
     }
 
+    func recordPlayback(_ item: MediaItem) {
+        guard saveHistory, item.kind == .video else { return }
+        let updated = [item] + continueWatching.filter { $0.id != item.id }
+        recentData = encode(Array(updated.prefix(30)))
+    }
+
     func play(_ item: MediaItem) {
-        if saveHistory {
-            let updated = [item] + continueWatching.filter { $0.id != item.id }
-            recentData = encode(Array(updated.prefix(30)))
-        }
+        recordPlayback(item)
         let resolved = party.active || item.url.isFileURL ? item : offline.cachedItem(item)
         miniPlayerItem = resolved
         stream = resolved

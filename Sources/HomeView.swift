@@ -67,7 +67,13 @@ struct HomeView: View {
             do { offline.importFiles(try result.get()) }
             catch { self.error = error.localizedDescription }
         }
-        .fullScreenCover(item: $stream) { PlayerScreen(item: $0) }
+        .fullScreenCover(item: $stream) { item in
+            PlayerScreen(item: item) { episode in
+                // Keep the current cover mounted while VLC switches episodes.
+                miniPlayerItem = episode
+                recordPlayback(episode)
+            }
+        }
         .overlay(alignment: .bottom) {
             if let mini = miniPlayerItem, party.active, stream == nil {
                 TelepartyMiniPlayer(

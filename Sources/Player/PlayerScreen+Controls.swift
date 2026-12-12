@@ -139,8 +139,7 @@ extension PlayerScreen {
                 HStack(spacing: 16) {
                     Button {
                         if let prev = previousEpisode {
-                            currentItem = prev
-                            playback.start(prev.url)
+                            playEpisode(prev)
                         } else {
                             playback.jump(-Double(skipSeconds))
                         }
@@ -174,8 +173,7 @@ extension PlayerScreen {
 
                     Button {
                         if let next = nextEpisode {
-                            currentItem = next
-                            playback.start(next.url)
+                            playEpisode(next)
                         } else {
                             playback.jump(Double(skipSeconds))
                         }
