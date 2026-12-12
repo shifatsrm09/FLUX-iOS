@@ -57,10 +57,12 @@ struct PlayerScreen: View {
     @State private var subtitleError: String?
     @State private var locked = false
     @State private var showUnlockHint = false
-    @State private var speed: Float = 1
+    @State private var speed = Float(UserDefaults.standard.object(forKey: "defaultSpeed") as? Double ?? 1)
+    @AppStorage("skipSeconds") private var skipSeconds = 10
+    @AppStorage("controlsTimeout") private var controlsTimeout = 4
     private var aspectOption: VLCAspectOption { playback.aspectOption }
     @State private var isLandscape = false
-    @State private var showRemainingTime = false
+    @AppStorage("showRemainingTime") private var showRemainingTime = false
     @State private var brightness: Double = Double(UIScreen.main.brightness)
     @State private var volume: Double = Double(AVAudioSession.sharedInstance().outputVolume)
     @State private var showBrightnessHUD = false
@@ -103,15 +105,15 @@ struct PlayerScreen: View {
                 .ignoresSafeArea()
 
             // Native UIKit gesture layer for exact VLC touch handling:
-            // 1-finger tap (controls/unlock), 1-finger double tap left/right (-10s/+10s),
+            // 1-finger tap (controls/unlock), 1-finger double tap left/right (seek),
             // 2-finger tap (play/pause), left/right vertical pan (brightness/volume).
             VLCGestureSurface(
                 isLocked: locked,
                 brightness: $brightness,
                 volume: $volume,
                 onSingleTap: handleSingleTap,
-                onDoubleTapLeft: { handleDoubleTapSeek(-10, isLeft: true) },
-                onDoubleTapRight: { handleDoubleTapSeek(10, isLeft: false) },
+                onDoubleTapLeft: { handleDoubleTapSeek(-Double(skipSeconds), isLeft: true) },
+                onDoubleTapRight: { handleDoubleTapSeek(Double(skipSeconds), isLeft: false) },
                 onTwoFingerTap: handleTwoFingerTap,
                 onBrightnessDrag: { value in
                     brightness = value
@@ -155,9 +157,9 @@ struct PlayerScreen: View {
             HStack {
                 if leftSeekHUD {
                     VStack(spacing: 4) {
-                        Image(systemName: "gobackward.10")
+                        Image(systemName: "gobackward.\(skipSeconds)")
                             .font(.system(size: 26, weight: .semibold))
-                        Text("-10s")
+                        Text("-\(skipSeconds)s")
                             .font(.caption.weight(.semibold))
                     }
                     .foregroundStyle(.white)
@@ -168,9 +170,9 @@ struct PlayerScreen: View {
                 Spacer()
                 if rightSeekHUD {
                     VStack(spacing: 4) {
-                        Image(systemName: "goforward.10")
+                        Image(systemName: "goforward.\(skipSeconds)")
                             .font(.system(size: 26, weight: .semibold))
-                        Text("+10s")
+                        Text("+\(skipSeconds)s")
                             .font(.caption.weight(.semibold))
                     }
                     .foregroundStyle(.white)
@@ -741,13 +743,13 @@ struct PlayerScreen: View {
                         }
                     }
                     Section("Seek") {
-                        Button("Back 10 seconds") {
-                            playback.jump(-10)
+                        Button("Back \(skipSeconds) seconds") {
+                            playback.jump(-Double(skipSeconds))
                             showMoreSheet = false
                         }
                         .disabled(!playback.seekable)
-                        Button("Forward 10 seconds") {
-                            playback.jump(10)
+                        Button("Forward \(skipSeconds) seconds") {
+                            playback.jump(Double(skipSeconds))
                             showMoreSheet = false
                         }
                         .disabled(!playback.seekable)
@@ -840,6 +842,7 @@ struct PlayerScreen: View {
                 party.resumeConnection()
             }
         }
+        .onChange(of: playback.playing) { _ in scheduleControlsAutoHide() }
         .onReceive(clock) { _ in
             playback.refresh()
             if playback.playing { playback.player.rate = party.active ? 1 : speed }
@@ -994,7 +997,7 @@ struct PlayerScreen: View {
                             currentItem = prev
                             playback.start(prev.url)
                         } else {
-                            playback.jump(-10)
+                            playback.jump(-Double(skipSeconds))
                         }
                         scheduleControlsAutoHide()
                     } label: {
@@ -1004,7 +1007,7 @@ struct PlayerScreen: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(previousEpisode != nil ? "Previous episode" : "Back ten seconds")
+                    .accessibilityLabel(previousEpisode != nil ? "Previous episode" : "Back \(skipSeconds) seconds")
 
                     Button {
                         playback.toggle()
@@ -1029,7 +1032,7 @@ struct PlayerScreen: View {
                             currentItem = next
                             playback.start(next.url)
                         } else {
-                            playback.jump(10)
+                            playback.jump(Double(skipSeconds))
                         }
                         scheduleControlsAutoHide()
                     } label: {
@@ -1039,7 +1042,7 @@ struct PlayerScreen: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(nextEpisode != nil ? "Next episode" : "Forward ten seconds")
+                    .accessibilityLabel(nextEpisode != nil ? "Next episode" : "Forward \(skipSeconds) seconds")
                 }
 
                 Spacer()
@@ -1151,14 +1154,14 @@ struct PlayerScreen: View {
     private func scheduleControlsAutoHide() {
         hideControlsWorkItem?.cancel()
         let anySheetOpen = showPlaylist || showTelepartySidebar || showAudioSubSheet || showAspectSheet || showMoreSheet || searchSubtitle || importSubtitle
-        guard playback.playing, !scrubbing, !locked, !anySheetOpen else { return }
+        guard controlsTimeout > 0, playback.playing, !scrubbing, !locked, !anySheetOpen else { return }
         let item = DispatchWorkItem {
             withAnimation(.easeInOut(duration: 0.25)) {
                 showControls = false
             }
         }
         hideControlsWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(controlsTimeout), execute: item)
     }
 
     private var sortedEpisodes: [MediaItem] {
@@ -1559,13 +1562,14 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     private func savedPosition(for url: URL) -> Double {
+        guard UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true else { return 0 }
         let positions = UserDefaults.standard.dictionary(forKey: "playbackPositions") as? [String: Double] ?? [:]
         let position = positions[url.absoluteString] ?? 0
         return (0.001..<0.97).contains(position) ? position : 0
     }
 
     private func storePosition() {
-        guard let url else { return }
+        guard let url, UserDefaults.standard.object(forKey: "saveWatchHistory") as? Bool ?? true else { return }
         var positions = UserDefaults.standard.dictionary(forKey: "playbackPositions") as? [String: Double] ?? [:]
         positions[url.absoluteString] = lastPosition > 0.001 && lastPosition < 0.97 ? lastPosition : nil
         UserDefaults.standard.set(positions, forKey: "playbackPositions")

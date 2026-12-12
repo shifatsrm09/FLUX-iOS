@@ -85,6 +85,7 @@ enum Catalog {
             $0.url == item.url || $0.altUrl == item.url || $0.circleUrl == item.url
         }), let poster = pick.posterUrl { return poster }
 
+        guard UserDefaults.standard.object(forKey: "posterLookup") as? Bool ?? true else { return nil }
         let key = PosterInfo.key(info.name)
         guard !key.isEmpty else { return nil }
         let cacheKey = "\(info.series):\(key):\(info.year ?? "")" as NSString

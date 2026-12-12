@@ -36,6 +36,7 @@ struct PosterInfo {
 struct PosterArtwork: View {
     let item: MediaItem
     @State private var resolved: URL?
+    @AppStorage("posterLookup") private var lookup = true
 
     var body: some View {
         let info = PosterInfo(item)
@@ -55,6 +56,7 @@ struct PosterArtwork: View {
             let url = await Catalog.poster(for: item, info: info)
             if !Task.isCancelled { resolved = url }
         }
+        .id(lookup)
     }
 
     // Desktop Theme.js uses a signed 32-bit hash of the title's UTF-16 units.

@@ -47,7 +47,8 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
         let configuration = URLSessionConfiguration.background(withIdentifier: "com.flux.ios.downloads")
         configuration.sessionSendsLaunchEvents = true
         configuration.httpMaximumConnectionsPerHost = 2
-        configuration.allowsCellularAccess = UserDefaults.standard.bool(forKey: "cellularDownloads")
+        // Each new request applies the current cellular preference.
+        configuration.allowsCellularAccess = true
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
         session.getAllTasks { [weak self] existing in
             DispatchQueue.main.async {
@@ -387,7 +388,8 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     private func enforceCacheLimit() {
-        let limit: Int64 = 10 * 1024 * 1024 * 1024
+        let gb = UserDefaults.standard.integer(forKey: "cacheLimitGB")
+        let limit = Int64([1, 2, 5, 10, 20].contains(gb) ? gb : 10) * 1_073_741_824
         var size = records.filter { $0.cached && $0.file != nil }.reduce(Int64(0)) { $0 + $1.received }
         for record in records where record.cached && record.file != nil && size > limit {
             size -= record.received

@@ -24,6 +24,9 @@ struct HomeView: View {
     @State private var selectedTab = 0
     @State private var browsePath = NavigationPath()
     @State private var showAllTopPicks = false
+    @AppStorage("showContinueWatching") private var showRecent = true
+    @AppStorage("showTopPicks") private var showPicks = true
+    @AppStorage("saveWatchHistory") private var saveHistory = true
     @State private var error: String?
     @StateObject private var offline = OfflineLibrary.shared
     @StateObject private var searchStore = SearchStore()
@@ -142,7 +145,7 @@ struct HomeView: View {
                                     .padding(.horizontal, 16)
                             }
                             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                if !continueWatching.isEmpty {
+                                if showRecent && !continueWatching.isEmpty {
                                     Section {
                                         ScrollView(.horizontal, showsIndicators: false) {
                                             LazyHStack(alignment: .top, spacing: 12) {
@@ -168,7 +171,7 @@ struct HomeView: View {
                                             .padding(.bottom, 2)
                                     }
                                 }
-                                let picks = Catalog.picks(for: server)
+                                let picks = showPicks ? Catalog.picks(for: server) : []
                                 if !picks.isEmpty {
                                     let visiblePicks = showAllTopPicks ? picks : Array(picks.prefix(6))
                                     let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
@@ -526,13 +529,15 @@ struct HomeView: View {
             error = "Enter a complete HTTP or HTTPS URL without embedded credentials."
             return
         }
-        lastAddress = url.absoluteString
+        if saveHistory { lastAddress = url.absoluteString }
         play(MediaItem(title: url.lastPathComponent.isEmpty ? "Stream" : url.lastPathComponent, url: url))
     }
 
     private func play(_ item: MediaItem) {
-        let updated = [item] + continueWatching.filter { $0.id != item.id }
-        recentData = encode(Array(updated.prefix(30)))
+        if saveHistory {
+            let updated = [item] + continueWatching.filter { $0.id != item.id }
+            recentData = encode(Array(updated.prefix(30)))
+        }
         let resolved = party.active || item.url.isFileURL ? item : offline.cachedItem(item)
         miniPlayerItem = resolved
         stream = resolved

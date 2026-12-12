@@ -18,83 +18,47 @@ struct DownloadsScreen: View {
     }
 }
 
-struct SettingsScreen: View {
-    @ObservedObject var offline: OfflineLibrary
+struct ServerSettings: View {
     @AppStorage("activeServer") private var serverName = MediaServer.dhaka.rawValue
-    @AppStorage("cellularDownloads") private var cellular = false
-    @AppStorage("viewingCache") private var cache = false
-    @AppStorage("preferDialogue") private var preferDialogue = true
     @AppStorage("iccSession") private var iccSession = ""
-    @AppStorage("autoplayNext") private var autoplay = true
-    @State private var clearHistory = false
-    @State private var clearCache = false
     @State private var diagnostics: [String: String] = [:]
     @State private var testing = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Settings").font(.title2.bold()).foregroundStyle(.primary)
-                Spacer()
-            }
-            .frame(height: 36)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        List {
-            Section("Media Sources") {
-                Picker("Preferred server", selection: $serverName) {
+        Form {
+            Section("Browse and search") {
+                Picker("Media server", selection: $serverName) {
                     ForEach(MediaServer.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 }
-                SecureField("ICC session token, if required", text: $iccSession)
+                .pickerStyle(.inline)
+            }
+            Section("ICC FTP") {
+                SecureField("Session token (optional)", text: $iccSession)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button(testing ? "Testing connections…" : "Test connections") {
+            }
+            Section {
+                Button {
+                    diagnostics.removeAll()
+                    testing = true
                     Task { await testConnections() }
+                } label: {
+                    HStack {
+                        Text(testing ? "Testing connections…" : "Test connections")
+                        Spacer()
+                        if testing { ProgressView() }
+                    }
                 }.disabled(testing)
                 ForEach(MediaServer.allCases) { server in
                     if let result = diagnostics[server.rawValue] {
                         LabeledContent(server.rawValue, value: result)
                     }
                 }
-                Text("Connect to a network that can reach your BDIX media servers.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            Section("Playback") {
-                Toggle("Autoplay next episode", isOn: $autoplay)
-                Toggle("Prefer English dialogue subtitles", isOn: $preferDialogue)
-                Toggle("Cache videos while watching", isOn: $cache)
-                Text("Viewing cache downloads a copy of the video and uses up to 10 GB. Older cached videos are removed as space is needed.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            Section("Storage") {
-                Toggle("Use cellular data for new downloads", isOn: $cellular)
-                LabeledContent("Downloaded media", value: ByteCountFormatter.string(fromByteCount: offline.storageBytes, countStyle: .file))
-                Button("Clear viewing cache", role: .destructive) { clearCache = true }
-                Text("Import videos from Files in Library. Downloaded videos are available in the FLUX folder in Files.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            Section("History") {
-                Button("Clear watch history", role: .destructive) { clearHistory = true }
-            }
-            Section("About") {
-                LabeledContent("FLUX", value: "iPhone")
-                Text("Playback powered by VideoLAN VLCKit")
-                Text("Install app updates through your distribution channel.")
-                    .font(.footnote).foregroundStyle(.secondary)
+            } footer: {
+                Text("Server availability depends on your BDIX connection.")
             }
         }
-        .listStyle(.plain)
-        }
-        .toolbar(.hidden, for: .navigationBar)
-        .confirmationDialog("Clear watch history and saved positions?", isPresented: $clearHistory, titleVisibility: .visible) {
-            Button("Clear History", role: .destructive) {
-                UserDefaults.standard.removeObject(forKey: "recentMedia")
-                UserDefaults.standard.removeObject(forKey: "playbackPositions")
-                UserDefaults.standard.removeObject(forKey: "lastStreamAddress")
-            }
-        }
-        .confirmationDialog("Delete cached videos?", isPresented: $clearCache, titleVisibility: .visible) {
-            Button("Clear Cache", role: .destructive) { offline.clearCache() }
-        }
+        .navigationTitle("Media Servers")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func testConnections() async {

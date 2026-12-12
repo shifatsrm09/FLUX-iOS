@@ -6,7 +6,7 @@ struct SubtitleSearchScreen: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("subtitleAPIKey") private var apiKey = ""
     @State private var query = ""
-    @State private var language = "en"
+    @State private var language = UserDefaults.standard.string(forKey: "subtitleLanguage") ?? "en"
     @State private var results: [SubtitleResult] = []
     @State private var loading = false
     @State private var message: String?
