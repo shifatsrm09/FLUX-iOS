@@ -84,64 +84,75 @@ struct ServerSettings: View {
     }
 }
 
+struct SearchRequest: Equatable {
+    let query: String
+    let server: MediaServer
+}
+
 @MainActor final class SearchStore: ObservableObject {
-    @Published var items: [MediaItem] = []
-    @Published var loading = false
-    @Published var message: String?
-    private var activeKey = ""
+    struct ResultPage {
+        let request: SearchRequest
+        let items: [MediaItem]
+        var message: String? = nil
+    }
+
+    @Published private var page: ResultPage?
+    private var activeRequest: SearchRequest?
     private var task: Task<Void, Never>?
 
-    func search(query: String, server: MediaServer, retry: Bool = false) {
-        let key = server.rawValue + "\u{1f}" + query
-        guard retry || key != activeKey else { return }
-        activeKey = key
+    // SwiftUI may render the new selection before the search task starts.
+    func results(for request: SearchRequest) -> ResultPage? {
+        page?.request == request ? page : nil
+    }
+
+    func search(_ request: SearchRequest?, retry: Bool = false) {
+        guard retry || request != activeRequest else { return }
         task?.cancel()
+        activeRequest = request
+        page = nil
+        guard let request else { return }
         task = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled, let self else { return }
-            self.loading = true
-            self.message = nil
+            let result: ResultPage
             do {
-                let found = try await Catalog.search(query, server: server, category: nil)
-                guard !Task.isCancelled else { return }
-                self.items = found
+                try await Task.sleep(for: .milliseconds(300))
+                let found = try await Catalog.search(request.query, server: request.server, category: nil)
+                result = ResultPage(request: request, items: found)
             } catch CatalogSearchError.partial(let found, let count) {
-                guard !Task.isCancelled else { return }
-                self.items = found
-                self.message = "\(count) categories could not be reached. Results from available categories are shown."
+                result = ResultPage(request: request, items: found,
+                                    message: "\(count) categories could not be reached. Results from available categories are shown.")
             } catch {
-                if !Task.isCancelled { self.message = error.localizedDescription }
+                result = ResultPage(request: request, items: [], message: error.localizedDescription)
             }
-            if !Task.isCancelled { self.loading = false }
+            guard !Task.isCancelled, let self, self.activeRequest == request else { return }
+            self.page = result
         }
     }
 }
 
 struct SearchResultsView: View {
-    let query: String
-    let server: MediaServer
+    let request: SearchRequest
     @ObservedObject var store: SearchStore
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
     let openFolder: (MediaItem) -> Void
+
     var body: some View {
-        Group {
-            if store.loading { ProgressView("Searching " + server.rawValue) }
-            if let message = store.message {
+        if let page = store.results(for: request) {
+            if let message = page.message {
                 Text(message).foregroundStyle(.secondary)
-                Button("Retry") { store.search(query: query, server: server, retry: true) }
+                Button("Retry") { store.search(request, retry: true) }
+            } else if page.items.isEmpty {
+                Text("No matching titles")
             }
-            if !store.loading && store.items.isEmpty && store.message == nil { Text("No matching titles") }
-            if server == .dhaka {
-                DhakaSearchCards(items: store.items, play: play, actions: actions, openFolder: openFolder)
+            if request.server == .dhaka {
+                DhakaSearchCards(items: page.items, play: play, actions: actions, openFolder: openFolder)
             } else {
-                ForEach(store.items) { item in
+                ForEach(page.items) { item in
                     MediaRow(item: item, play: play, actions: actions, openFolder: openFolder, showPoster: true)
                 }
             }
-        }
-        .task(id: query + server.rawValue) {
-            store.search(query: query, server: server)
+        } else {
+            ProgressView("Searching " + request.server.rawValue)
         }
     }
 }

@@ -27,6 +27,8 @@ struct BrowseTab: View {
     private var server: MediaServer { MediaServer(rawValue: serverName) ?? .dhaka }
 
     var body: some View {
+        let request = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? nil : SearchRequest(query: query, server: server)
         NavigationStack(path: $browsePath) {
             VStack(spacing: 0) {
                 browseHeader
@@ -36,11 +38,11 @@ struct BrowseTab: View {
                 // A List cell lifts all its children together during a context menu.
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            homeSections
-                        } else {
-                            SearchResultsView(query: query, server: server, store: searchStore, play: play, actions: actions, openFolder: openBrowseFolder)
+                        if let request {
+                            SearchResultsView(request: request, store: searchStore, play: play, actions: actions, openFolder: openBrowseFolder)
                                 .padding(.horizontal, 16)
+                        } else {
+                            homeSections
                         }
                     }
                     .padding(.bottom, 16)
@@ -63,7 +65,11 @@ struct BrowseTab: View {
                 .scrollDismissesKeyboard(.never)
                 .contentShape(Rectangle())
                 .simultaneousGesture(TapGesture().onEnded { dismissSearchKeyboard() })
-                .animation(.easeInOut(duration: 0.2), value: serverName)
+                .animation(request == nil ? .easeInOut(duration: 0.2) : nil, value: serverName)
+            }
+            .task(id: request) {
+                guard !Task.isCancelled else { return }
+                searchStore.search(request)
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: MediaItem.self) { item in
