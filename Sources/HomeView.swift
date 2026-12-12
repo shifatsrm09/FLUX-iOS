@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct HomeView: View {
@@ -18,7 +19,11 @@ struct HomeView: View {
     @State private var openingLink = false
     @State private var address = ""
     @State private var query = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let revealDuration = 0.28
+    @State private var searchPull = SearchPull()
     @State private var showSearch = false
+    @State private var serverRowVisible = false
     @State private var requestSearchFocus = false
     @FocusState private var searchFocused: Bool
     @State private var selectedTab = 0
@@ -44,6 +49,7 @@ struct HomeView: View {
         TabView(selection: Binding(
             get: { selectedTab },
             set: { newTab in
+                if searchFocused { dismissSearchKeyboard(); return }
                 dismissSearchKeyboard()
                 if newTab == 0 {
                     resetBrowseToInitialState()
@@ -73,14 +79,11 @@ struct HomeView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Teleparty")
                         Button {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                if showSearch {
-                                    dismissSearchKeyboard()
-                                    showSearch = false
-                                    query = ""
-                                } else {
-                                    revealSearch()
-                                }
+                            if showSearch {
+                                hideSearch()
+                                query = ""
+                            } else {
+                                revealSearch()
                             }
                         } label: {
                             Image(systemName: showSearch ? "xmark" : "magnifyingglass")
@@ -93,12 +96,18 @@ struct HomeView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
+                    .overlay {
+                        if searchFocused {
+                            Color.clear.contentShape(Rectangle())
+                                .onTapGesture { dismissSearchKeyboard() }
+                        }
+                    }
                     .background {
                         Color.clear.contentShape(Rectangle())
                             .onTapGesture { dismissSearchKeyboard() }
                     }
 
-                    if showSearch {
+                    VStack(spacing: 0) {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass")
                                 .foregroundStyle(.secondary)
@@ -106,8 +115,10 @@ struct HomeView: View {
                                 .focused($searchFocused)
                                 .task(id: requestSearchFocus) {
                                     guard requestSearchFocus else { return }
-                                    // Wait for the field to join the view hierarchy after a pull.
-                                    await Task.yield()
+                                    // Keep keyboard resizing out of the header animation.
+                                    if !reduceMotion {
+                                        try? await Task.sleep(for: .seconds(Self.revealDuration))
+                                    }
                                     guard !Task.isCancelled, requestSearchFocus, showSearch else { return }
                                     searchFocused = true
                                     requestSearchFocus = false
@@ -128,22 +139,52 @@ struct HomeView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                        .onTapGesture { searchFocused = true }
                         .padding(.horizontal, 16)
                         .padding(.bottom, 6)
                         .background {
                             Color.clear.contentShape(Rectangle())
                                 .onTapGesture { dismissSearchKeyboard() }
                         }
-                        .transition(.move(edge: .top).combined(with: .opacity))
+
+                        SearchServerPicker(serverName: $serverName) { dismissSearchKeyboard() }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
+                            // Reserve the row's full height throughout the pull. Only
+                            // fade in once the expanding header can fit the whole menu.
+                            .opacity(showSearch && serverRowVisible ? 1 : 0)
+                            .transaction { transaction in
+                                if !showSearch { transaction.animation = nil }
+                            }
+                            .task(id: showSearch) {
+                                guard showSearch else {
+                                    serverRowVisible = false
+                                    return
+                                }
+                                if !reduceMotion {
+                                    try? await Task.sleep(for: .seconds(Self.revealDuration))
+                                }
+                                guard !Task.isCancelled, showSearch else { return }
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                                    serverRowVisible = true
+                                }
+                            }
+                            .overlay {
+                                if searchFocused {
+                                    Color.clear.contentShape(Rectangle())
+                                        .onTapGesture { dismissSearchKeyboard() }
+                                }
+                            }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .modifier(SearchReveal(pull: searchPull, expanded: showSearch))
+                    .allowsHitTesting(showSearch)
+                    .accessibilityHidden(!showSearch)
 
                     // A List cell lifts all its children together during a context menu.
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
-                            if showSearch {
-                                SearchServerPicker(serverName: $serverName) { dismissSearchKeyboard() }
-                                    .padding(.horizontal, 16)
-                            }
                             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 if showRecent && !continueWatching.isEmpty {
                                     Section {
@@ -230,14 +271,25 @@ struct HomeView: View {
                             }
                             }
                         .padding(.bottom, 16)
+                        .background {
+                            BrowsePanObserver(
+                                canReveal: !searchFocused && !requestSearchFocus,
+                                preview: showSearch || reduceMotion ? nil : searchPull
+                            ) { downward in
+                                if downward {
+                                    revealSearch()
+                                } else if showSearch {
+                                    hideSearch()
+                                }
+                            }
                         }
-                    .refreshable {
-                        await MainActor.run { revealSearch() }
-                    }
-                    .scrollDismissesKeyboard(.interactively)
+                        // Keep scrolling available but prevent a dismissal tap from
+                        // opening a result, a menu, or a server picker underneath.
+                        .allowsHitTesting(!searchFocused)
+                        }
+                    .scrollDismissesKeyboard(.never)
                     .contentShape(Rectangle())
                     .simultaneousGesture(TapGesture().onEnded { dismissSearchKeyboard() })
-                    .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showSearch)
                     .animation(.easeInOut(duration: 0.2), value: serverName)
                 }
                 .toolbar(.hidden, for: .navigationBar)
@@ -399,6 +451,12 @@ struct HomeView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .padding(.horizontal, 10)
                 .padding(.bottom, 56)
+                .overlay {
+                    if searchFocused {
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture { dismissSearchKeyboard() }
+                    }
+                }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -469,8 +527,23 @@ struct HomeView: View {
     }
 
     private func revealSearch() {
-        showSearch = true
+        guard !searchFocused, !requestSearchFocus else { return }
+        if showSearch {
+            searchFocused = true
+            return
+        }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: Self.revealDuration)) {
+            showSearch = true
+            searchPull.distance = 0
+        }
         requestSearchFocus = true
+    }
+
+    private func hideSearch() {
+        dismissSearchKeyboard()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: Self.revealDuration)) {
+            showSearch = false
+        }
     }
 
     private func dismissSearchKeyboard() {
@@ -550,6 +623,154 @@ struct HomeView: View {
 
     private func encode(_ items: [MediaItem]) -> Data {
         (try? JSONEncoder().encode(items)) ?? Data()
+    }
+}
+
+// Only the header subscribes to finger movement. Keep the catalog and
+// search results out of the per-frame SwiftUI update path.
+private final class SearchPull: ObservableObject {
+    @Published var distance: CGFloat = 0
+}
+
+private struct SearchReveal: ViewModifier {
+    @ObservedObject var pull: SearchPull
+    let expanded: Bool
+
+    func body(content: Content) -> some View {
+        let progress = expanded ? CGFloat(1) : min(0.7, pull.distance / 180)
+        SearchHeight(progress: progress) {
+            content
+        }
+        .clipped()
+        .opacity(Double(min(1, progress * 3)))
+    }
+}
+
+// Interpolate a numeric fraction of the intrinsic height. Switching between
+// zero and an unspecified frame height can snap directly to full size.
+private struct SearchHeight: Layout {
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: size.width, height: size.height * progress)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading,
+                          proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
+// Observe the existing vertical scroll pan without competing with its recognition.
+// Translation measures finger travel even when the scroll view barely rubber-bands.
+private struct BrowsePanObserver: UIViewRepresentable {
+    let canReveal: Bool
+    let preview: SearchPull?
+    let action: (Bool) -> Void
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        probe.canReveal = canReveal
+        probe.preview = preview
+        probe.action = action
+        return probe
+    }
+
+    func updateUIView(_ view: Probe, context: Context) {
+        view.canReveal = canReveal
+        view.preview = preview
+        view.action = action
+        view.attach()
+    }
+
+    static func dismantleUIView(_ view: Probe, coordinator: ()) { view.detach() }
+
+    final class Probe: UIView {
+        var action: ((Bool) -> Void)?
+        private weak var scroll: UIScrollView?
+        var canReveal = false
+        weak var preview: SearchPull?
+        private let feedback = UIImpactFeedbackGenerator(style: .medium)
+        private var armed = false
+        private var startedAtTop = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { detach() } else { attach() }
+        }
+
+        func attach() {
+            guard window != nil else { return }
+            var parent = superview
+            while let ancestor = parent {
+                if let candidate = ancestor as? UIScrollView {
+                    guard candidate !== scroll else { return }
+                    detach()
+                    scroll = candidate
+                    candidate.alwaysBounceVertical = true
+                    candidate.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
+                    return
+                }
+                parent = ancestor.superview
+            }
+        }
+
+        func detach() {
+            if let preview, preview.distance > 0 {
+                DispatchQueue.main.async { preview.distance = 0 }
+            }
+            scroll?.panGestureRecognizer.removeTarget(self, action: #selector(panned(_:)))
+            scroll = nil
+        }
+
+        private func cancelPreview() {
+            guard let preview, preview.distance > 0 else { return }
+            withAnimation(.easeOut(duration: 0.2)) { preview.distance = 0 }
+        }
+
+        @objc private func panned(_ pan: UIPanGestureRecognizer) {
+            guard let scroll else { return }
+            let travel = pan.translation(in: scroll.window)
+            switch pan.state {
+            case .began:
+                armed = false
+                startedAtTop = scroll.contentOffset.y + scroll.adjustedContentInset.top <= 3
+                if startedAtTop && canReveal { feedback.prepare() }
+            case .changed, .ended:
+                break
+            default:
+                armed = false
+                cancelPreview()
+                return
+            }
+
+            let vertical = abs(travel.y) > abs(travel.x)
+            if !armed && startedAtTop && canReveal && vertical && travel.y >= 20 {
+                armed = true
+                feedback.impactOccurred(intensity: 0.85)
+            }
+
+            if pan.state != .ended {
+                if let preview, startedAtTop && canReveal {
+                    // The scroll view already contributes its own rubber-band travel.
+                    let distance = max(0, min(travel.y, 2 * (travel.y - abs(travel.x))))
+                    if preview.distance != distance { preview.distance = distance }
+                }
+                return
+            }
+            if vertical && armed && canReveal && travel.y >= 10 {
+                action?(true)
+            } else {
+                cancelPreview()
+                if vertical && travel.y <= -18 { action?(false) }
+            }
+        }
     }
 }
 
