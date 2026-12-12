@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DownloadsScreen: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var offline: OfflineLibrary
     let showInLibrary: (UUID) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -11,6 +12,10 @@ struct DownloadsScreen: View {
             showInLibrary(id)
             dismiss()
         })
+            .onAppear { offline.checkMissingDownloads() }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active { offline.checkMissingDownloads() }
+            }
             .navigationTitle("Downloads")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)

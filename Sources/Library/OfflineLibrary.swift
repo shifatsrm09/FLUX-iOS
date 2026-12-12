@@ -2,44 +2,53 @@ import Foundation
 import Combine
 import UIKit
 
-struct DownloadRecord: Codable, Identifiable {
-    let id: UUID
-    var item: MediaItem
-    var status: String = "Queued"
-    var received: Int64 = 0
-    var expected: Int64 = 0
-    var file: String?
-    var resumeData: Data?
-    var cached: Bool = false
-    var preferredFilename: String?
-    // PC file sharing can place a video anywhere under Documents.
-    var relativeToDocuments: Bool?
-}
-
-final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelegate {
-    static let shared = OfflineLibrary()
+// URLSession calls its delegate on OperationQueue.main. Keep the temporary
+// download move synchronous: the file expires when the callback returns.
+@MainActor
+final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessionDownloadDelegate {
+    static let shared = OfflineLibrary(directory: URL.documentsDirectory.appendingPathComponent("FLUX Downloads", isDirectory: true))
     @Published private(set) var records: [DownloadRecord] = []
     @Published private(set) var items: [MediaItem] = []
     @Published var error: String?
     @Published private(set) var collecting = false
 
     private let files = FileManager.default
-    private let directory = URL.documentsDirectory.appendingPathComponent("FLUX Downloads", isDirectory: true)
+    private let directory: URL
+    private let manifest: DownloadManifest
+    private var restoringTasks = true
     private var stopCollecting = false
     private var session: URLSession!
     private var tasks: [UUID: URLSessionDownloadTask] = [:]
-    var backgroundCompletion: (() -> Void)?
+    private var backgroundCompletion: (() -> Void)?
+
+    func handleBackgroundEvents(completion: @escaping () -> Void) {
+        if session == nil { openLibrary() }
+        guard session != nil else { completion(); return }
+        backgroundCompletion = completion
+    }
     var activeDownloadCount: Int { records.filter { $0.file == nil && $0.status == "Downloading" }.count }
     var storageBytes: Int64 { records.filter { $0.file != nil }.reduce(0) { $0 + $1.received } }
 
-    private override init() {
+    private init(directory: URL) {
+        self.directory = directory
+        manifest = DownloadManifest(
+            directory: directory,
+            recoveryDirectory: URL.applicationSupportDirectory.appendingPathComponent("Download Recovery", isDirectory: true)
+        )
         super.init()
+        openLibrary()
+    }
+
+    private func openLibrary() {
         do {
-            try files.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try Data(contentsOf: directory.appendingPathComponent("downloads.json"))
-            records = try JSONDecoder().decode([DownloadRecord].self, from: data)
+            let loaded = try manifest.load()
+            records = loaded.records
+            error = loaded.notice
         } catch {
-            // A first launch has no manifest. Existing files are discovered below.
+            // Never reconcile an empty snapshot with background tasks or save
+            // it over a manifest that is temporarily inaccessible.
+            self.error = "Couldn't open downloads. Reopen Library to retry. \(error.localizedDescription)"
+            return
         }
         migrateFiles()
         save()
@@ -59,11 +68,23 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
                         task.cancel()
                         continue
                     }
+                    guard download.state == .running || download.state == .suspended else { continue }
+                    if let active = self.tasks[id], active.taskIdentifier != download.taskIdentifier {
+                        download.cancel()
+                        continue
+                    }
                     self.tasks[id] = download
+                    if download.state == .suspended { download.resume() }
                 }
-                for index in self.records.indices where self.records[index].status == "Downloading" && self.tasks[self.records[index].id] == nil {
-                    self.records[index].status = "Paused"
+                for index in self.records.indices {
+                    let record = self.records[index]
+                    if self.tasks[record.id] != nil {
+                        self.records[index].status = "Downloading"
+                    } else if record.status == "Downloading" || record.status == "Pausing" {
+                        self.records[index].status = "Paused"
+                    }
                 }
+                self.restoringTasks = false
                 self.save()
                 self.refreshItems()
                 self.startQueued()
@@ -73,17 +94,20 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     func download(_ item: MediaItem, cached: Bool = false) {
-        guard item.kind == .video, !item.url.isFileURL else { return }
+        guard canModifyLibrary, item.kind == .video, !item.url.isFileURL else { return }
         guard item.url.pathExtension.lowercased() != "m3u8" else {
             error = "Playlist streams can be played online. Choose a video file for offline downloading."
             return
         }
-        if let existing = records.first(where: { $0.item.url == item.url }) {
-            if !cached, let index = records.firstIndex(where: { $0.id == existing.id }) {
+        if let index = records.firstIndex(where: { $0.item.url == item.url }) {
+            // Files may have removed the video since the last Library scan.
+            let missing = reconcileDownload(at: index)
+            if !cached && records[index].cached {
                 records[index].cached = false
                 save()
             }
-            if existing.file == nil { resume(existing.id) }
+            if missing { refreshItems() }
+            if records[index].file == nil { resume(records[index].id) }
             return
         }
         let record = DownloadRecord(id: UUID(), item: item, cached: cached)
@@ -94,7 +118,7 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
 
     func resume(_ id: UUID) {
         guard tasks[id] == nil, let index = records.firstIndex(where: { $0.id == id }), records[index].file == nil else { return }
-        guard tasks.count < 2 else {
+        guard !restoringTasks, tasks.count < 2 else {
             records[index].status = "Queued"
             save()
             return
@@ -122,11 +146,15 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
             save()
             return
         }
-        guard let task = tasks[id] else { return }
+        guard let task = tasks[id], records[index].status == "Downloading" else { return }
         records[index].status = "Pausing"
+        save()
+        let identifier = task.taskIdentifier
         task.cancel { [weak self] data in
             DispatchQueue.main.async {
-                guard let self, let index = self.records.firstIndex(where: { $0.id == id }) else { return }
+                guard let self, self.tasks[id]?.taskIdentifier == identifier,
+                      let index = self.records.firstIndex(where: { $0.id == id }),
+                      self.records[index].status == "Pausing" else { return }
                 self.tasks[id] = nil
                 self.records[index].resumeData = data
                 self.records[index].status = "Paused"
@@ -227,9 +255,17 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
         }
     }
 
-    /// Reconcile files when Library is opened, including files added through Files.
-    /// Completed URLSession downloads also refresh this list immediately on completion.
+    private var canModifyLibrary: Bool {
+        guard session != nil else {
+            error = "Downloads are unavailable. Reopen Library to retry."
+            return false
+        }
+        return true
+    }
+
+    /// Retry an unavailable manifest before scanning files added through Files.
     func reloadLibrary() {
+        guard session != nil else { openLibrary(); return }
         migrateFiles()
         refreshItems()
         save()
@@ -248,6 +284,7 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     func importFiles(_ urls: [URL]) {
+        guard canModifyLibrary else { return }
         for url in urls {
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
@@ -267,7 +304,7 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     func downloadFolder(_ root: MediaItem) async {
-        guard !collecting else { return }
+        guard canModifyLibrary, !collecting else { return }
         collecting = true
         stopCollecting = false
         defer { collecting = false }
@@ -278,8 +315,11 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
                 if stopCollecting { break }
                 try Task.checkCancellation()
                 guard visited.insert(item.url).inserted else { continue }
-                if item.kind == .video { download(item) }
-                else { pending += try await Catalog.listing(item) }
+                if item.kind == .video {
+                    download(item)
+                    // Let pause, deletion and background callbacks run between files.
+                    await Task.yield()
+                } else { pending += try await Catalog.listing(item) }
             }
         } catch { self.error = "Folder download interrupted. Queued videos were kept. \(error.localizedDescription)" }
     }
@@ -287,6 +327,7 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     func stopFolderCollection() { stopCollecting = true }
 
     private func startQueued() {
+        guard !restoringTasks else { return }
         for record in records where record.status == "Queued" {
             guard tasks.count < 2 else { break }
             resume(record.id)
@@ -332,8 +373,19 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let index = index(task) else { return }
+        // The pause callback owns the resume data and releases this slot.
+        if records[index].status == "Pausing" {
+            // After a relaunch the original cancellation closure no longer exists.
+            if restoringTasks {
+                tasks[records[index].id] = nil
+                records[index].resumeData = (error as NSError?)?.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+                records[index].status = "Paused"
+                save()
+            }
+            return
+        }
         tasks[records[index].id] = nil
-        if let error, records[index].status != "Pausing" && records[index].status != "Paused" {
+        if let error, records[index].file == nil, records[index].status != "Paused" {
             records[index].resumeData = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
             records[index].status = "Failed"
             self.error = "\(records[index].item.title): \(error.localizedDescription)"
@@ -351,6 +403,12 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
 
     private func index(_ task: URLSessionTask) -> Int? {
         guard let id = task.taskDescription.flatMap(UUID.init(uuidString:)) else { return nil }
+        // Restored transfers can deliver events before getAllTasks completes.
+        if let active = tasks[id] {
+            guard active.taskIdentifier == task.taskIdentifier else { return nil }
+        } else if !restoringTasks {
+            return nil
+        }
         return records.firstIndex { $0.id == id }
     }
 
@@ -378,12 +436,45 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
 
     private func save() {
         do {
-            let data = try JSONEncoder().encode(records)
-            try data.write(to: directory.appendingPathComponent("downloads.json"), options: .atomic)
+            try manifest.save(records)
         } catch { self.error = "Couldn’t save downloads. \(error.localizedDescription)" }
     }
 
+    // Keep the source URL, record ID and chosen filename for a fresh download.
+    // Permission and data-protection errors do not establish that a file is gone.
+    private func reconcileDownload(at index: Int) -> Bool {
+        var record = records[index]
+        guard !record.item.url.isFileURL, record.status == "Complete",
+              tasks[record.id] == nil, let url = localURL(record) else { return false }
+        do {
+            _ = try files.attributesOfItem(atPath: url.path)
+            return false
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            record.file = nil
+            record.received = 0
+            record.expected = 0
+            record.resumeData = nil
+            record.status = "Missing"
+            records[index] = record
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func checkMissingDownloads() {
+        var changed = false
+        for index in records.indices {
+            if reconcileDownload(at: index) { changed = true }
+        }
+        if changed {
+            refreshItems()
+            save()
+        }
+    }
+
     private func migrateFiles() {
+        for index in records.indices { _ = reconcileDownload(at: index) }
         let root = URL.documentsDirectory
         guard let enumerator = files.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles) else { return }
         let known = Set(records.compactMap { localURL($0)?.standardizedFileURL.path })
@@ -400,6 +491,7 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 }
 
+@MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
     static var orientationLock: UIInterfaceOrientationMask = .portrait
 
@@ -409,6 +501,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
-        OfflineLibrary.shared.backgroundCompletion = completionHandler
+        OfflineLibrary.shared.handleBackgroundEvents(completion: completionHandler)
     }
 }

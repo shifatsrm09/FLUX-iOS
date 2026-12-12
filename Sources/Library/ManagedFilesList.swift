@@ -151,7 +151,7 @@ struct ManagedFilesList: View {
                                 for record in chosen where ["Downloading", "Queued"].contains(record.status) { offline.pause(record.id) }
                             }
                             Button("Resume selected") {
-                                for record in chosen where ["Paused", "Failed", "Queued"].contains(record.status) { offline.resume(record.id) }
+                                for record in chosen where ["Paused", "Failed", "Queued", "Missing"].contains(record.status) { offline.resume(record.id) }
                             }
                         }
                         .disabled(chosen.isEmpty)
@@ -217,7 +217,9 @@ struct ManagedFilesList: View {
                 ShareLink(item: item.url) { Label("Share file", systemImage: "square.and.arrow.up") }
             } else if record.status == "Downloading" || record.status == "Queued" {
                 Button("Pause download") { offline.pause(record.id) }
-            } else if ["Paused", "Failed", "Queued"].contains(record.status) {
+            } else if record.status == "Missing" {
+                Button("Download again") { offline.resume(record.id) }
+            } else if ["Paused", "Failed"].contains(record.status) {
                 Button(record.resumeData == nil ? "Restart download" : "Resume download") { offline.resume(record.id) }
             }
             Button("Rename") { beginRename(record) }
