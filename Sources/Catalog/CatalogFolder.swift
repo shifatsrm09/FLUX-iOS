@@ -62,7 +62,8 @@ struct CatalogFolder: View {
                 .searchable(text: $query, prompt: "Filter this listing")
                 .refreshable { await load() }
             } else {
-                ProgressView("Loading")
+                LoadingIndicator(label: "Loading \(item.title)")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .navigationTitle(item.title)

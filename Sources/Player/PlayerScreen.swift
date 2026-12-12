@@ -95,19 +95,22 @@ struct PlayerScreen: View {
                 .allowsHitTesting(false)
 
             if playback.failed {
-                VStack(spacing: 14) {
+                VStack(spacing: 12) {
                     Text("The video couldn’t be played.")
-                    Button("Retry") { startVideo((currentItem ?? item).url) }
-                        .buttonStyle(.borderedProminent)
-                        .tint(vlcOrange)
+                        .font(.subheadline.weight(.medium))
+                        .shadow(color: .black, radius: 3)
+                    Button { startVideo((currentItem ?? item).url) } label: {
+                        Label("Retry", systemImage: "arrow.clockwise")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 44)
+                            .background(.white, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .padding()
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             } else if playback.loading {
-                ProgressView("Loading video")
-                    .tint(vlcOrange)
-                    .padding()
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                LoadingIndicator(label: "Loading video")
             }
 
             // Double-tap seek feedback indicators

@@ -50,7 +50,7 @@ struct ServerSettings: View {
                     HStack {
                         Text(testing ? "Testing connections…" : "Test connections")
                         Spacer()
-                        if testing { ProgressView() }
+                        if testing { LoadingIndicator(label: "Testing connections", size: 20) }
                     }
                 }.disabled(testing)
                 ForEach(MediaServer.allCases) { server in
@@ -145,8 +145,6 @@ struct SearchResultsView: View {
                 Text("No matching titles")
             }
             CatalogCards(items: page.items, play: play, actions: actions, openFolder: openFolder)
-        } else {
-            ProgressView("Searching " + request.server.rawValue)
         }
     }
 }

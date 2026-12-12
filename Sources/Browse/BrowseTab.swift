@@ -62,6 +62,11 @@ struct BrowseTab: View {
                     // opening a result, a menu, or a server picker underneath.
                     .allowsHitTesting(!searchFocused)
                 }
+                .overlay {
+                    if let request, searchStore.results(for: request) == nil {
+                        LoadingIndicator(label: "Searching " + request.server.rawValue)
+                    }
+                }
                 .scrollDismissesKeyboard(.never)
                 .contentShape(Rectangle())
                 .simultaneousGesture(TapGesture().onEnded { dismissSearchKeyboard() })

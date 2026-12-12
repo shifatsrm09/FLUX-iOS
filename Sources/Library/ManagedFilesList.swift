@@ -260,7 +260,10 @@ struct ManagedFilesList: View {
         return List {
             if let root = offline.collectingFolder {
                 if !page.folders.contains(where: { $0.id == root.id }) && path.isEmpty {
-                    ProgressView("Finding videos in \(root.title)")
+                    HStack(spacing: 12) {
+                        LoadingIndicator(label: "Finding videos", size: 20)
+                        Text("Finding videos in \(root.title)")
+                    }
                 }
                 Button("Stop finding videos") { offline.stopFolderCollection() }
             }
@@ -277,7 +280,7 @@ struct ManagedFilesList: View {
                                 let finding = offline.collectingFolder?.id == group.id
                                 Text("\(finding ? "Finding videos" : group.status) · \(group.completed)/\(group.records.count) files")
                                     .font(.caption).foregroundStyle(.secondary)
-                                if finding { ProgressView() }
+                                if finding { LoadingIndicator(label: "Finding videos", size: 16) }
                                 else if group.completed < group.records.count {
                                     FolderProgress(offline: offline, group: group)
                                 }
@@ -428,7 +431,7 @@ private struct TransferStatus: View {
                     label(bytes.received)
                     if bytes.expected > 0 {
                         ProgressView(value: Double(min(bytes.received, bytes.expected)), total: Double(bytes.expected))
-                    } else { ProgressView() }
+                    } else { LoadingIndicator(label: "Downloading", size: 16) }
                 }
             }
         } else { label(record.received) }

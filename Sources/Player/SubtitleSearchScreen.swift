@@ -28,7 +28,10 @@ struct SubtitleSearchScreen: View {
                     Button("Search") { Task { await search() } }
                         .disabled(loading || apiKey.isEmpty || query.isEmpty)
                 }
-                if loading { ProgressView() }
+                if loading {
+                    LoadingIndicator(label: "Loading subtitles", size: 24)
+                        .frame(maxWidth: .infinity)
+                }
                 if let message { Text(message).foregroundStyle(.secondary) }
                 ForEach(results) { result in
                     Button(result.name) { Task { await download(result) } }.disabled(loading)
