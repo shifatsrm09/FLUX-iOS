@@ -3,7 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct HomeView: View {
-    @StateObject private var updates = HomeUpdates(library: .shared)
+    @StateObject var updates = HomeUpdates(library: .shared)
     var party: TelepartySession { updates.party }
     var offline: OfflineLibrary { updates.library }
 

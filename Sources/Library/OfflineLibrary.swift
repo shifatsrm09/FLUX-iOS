@@ -12,6 +12,12 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     @Published var error: String?
     @Published private(set) var collecting = false
 
+    private let worker = LibraryFiles()
+    private var scanning = false
+    private var scanAgain = false
+    private var localIndex: [UUID: MediaItem] = [:]
+    private(set) var itemsRevision = 0
+    private(set) var localURLs = Set<URL>()
     private let files = FileManager.default
     private let directory: URL
     private let manifest: DownloadManifest
@@ -26,7 +32,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         guard session != nil else { completion(); return }
         backgroundCompletion = completion
     }
-    var activeDownloadCount: Int { records.filter { $0.file == nil && $0.status == "Downloading" }.count }
+    var activeDownloadCount: Int { records.lazy.filter { $0.file == nil && $0.status == "Downloading" }.count }
     var storageBytes: Int64 { records.filter { $0.file != nil }.reduce(0) { $0 + $1.received } }
 
     private init(directory: URL) {
@@ -50,8 +56,6 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             self.error = "Couldn't open downloads. Reopen Library to retry. \(error.localizedDescription)"
             return
         }
-        migrateFiles()
-        save()
         let configuration = URLSessionConfiguration.background(withIdentifier: "com.flux.ios.downloads")
         configuration.sessionSendsLaunchEvents = true
         configuration.httpMaximumConnectionsPerHost = 2
@@ -86,11 +90,11 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
                 }
                 self.restoringTasks = false
                 self.save()
-                self.refreshItems()
                 self.startQueued()
             }
         }
         refreshItems()
+        reloadLibrary()
     }
 
     func download(_ item: MediaItem, cached: Bool = false) {
@@ -147,6 +151,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             return
         }
         guard let task = tasks[id], records[index].status == "Downloading" else { return }
+        snapshotTransfer(at: index)
         records[index].status = "Pausing"
         save()
         let identifier = task.taskIdentifier
@@ -181,9 +186,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     }
 
     func localItem(_ id: UUID) -> MediaItem? {
-        guard let record = records.first(where: { $0.id == id }), let url = localURL(record),
-              files.fileExists(atPath: url.path) else { return nil }
-        return MediaItem(title: record.item.title, url: url, poster: record.item.poster, posterTitle: record.item.posterTitle, detail: record.item.detail)
+        localIndex[id]
     }
 
     func remove(_ ids: Set<UUID>) {
@@ -267,9 +270,30 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     /// Retry an unavailable manifest before scanning files added through Files.
     func reloadLibrary() {
         guard session != nil else { openLibrary(); return }
-        migrateFiles()
-        refreshItems()
-        save()
+        guard !scanning else { scanAgain = true; return }
+        scanning = true
+        Task {
+            repeat {
+                scanAgain = false
+                let revision = itemsRevision
+                let known = localIndex.mapValues(\.url)
+                let changes = await worker.scan(.documentsDirectory, known: known, extensions: Catalog.videoExtensions)
+                // A rename, import or completion during enumeration invalidates the snapshot.
+                guard revision == itemsRevision else { scanAgain = true; continue }
+                if !changes.additions.isEmpty || !changes.missing.isEmpty {
+                    var updated = records
+                    updated.removeAll { changes.missing.contains($0.id) && $0.item.url.isFileURL }
+                    for index in updated.indices where changes.missing.contains(updated[index].id) && tasks[updated[index].id] == nil {
+                        markMissing(&updated[index])
+                    }
+                    updated += changes.additions
+                    records = updated
+                    refreshItems()
+                    save()
+                }
+            } while scanAgain
+            scanning = false
+        }
     }
 
     private func downloadIndex(for url: URL) -> Int? {
@@ -300,22 +324,26 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
 
     func importFiles(_ urls: [URL]) {
         guard canModifyLibrary else { return }
-        for url in urls {
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            guard Catalog.videoExtensions.contains(url.pathExtension.lowercased()) else { continue }
-            let id = UUID()
-            let name = id.uuidString + "." + url.pathExtension
-            do {
+        Task {
+            for url in urls where Catalog.videoExtensions.contains(url.pathExtension.lowercased()) {
+                let id = UUID()
+                let name = id.uuidString + "." + url.pathExtension
                 let target = directory.appendingPathComponent(name)
-                try files.copyItem(at: url, to: target)
-                let size = (try files.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.int64Value ?? 0
-                records.append(DownloadRecord(id: id, item: MediaItem(title: url.lastPathComponent, url: target),
-                                              status: "Complete", received: size, expected: size, file: name))
-            } catch { self.error = error.localizedDescription }
+                let temporary = directory.appendingPathComponent("." + id.uuidString + ".partial")
+                do {
+                    let size = try await worker.stage(url, at: temporary)
+                    // Same-directory rename and metadata commit cannot interleave with a scan result.
+                    try files.moveItem(at: temporary, to: target)
+                    records.append(DownloadRecord(id: id, item: MediaItem(title: url.lastPathComponent, url: target),
+                                                  status: "Complete", received: size, expected: size, file: name))
+                    save()
+                    refreshItems()
+                } catch {
+                    try? files.removeItem(at: temporary)
+                    self.error = error.localizedDescription
+                }
+            }
         }
-        save()
-        refreshItems()
     }
 
     func downloadFolder(_ root: MediaItem) async {
@@ -349,12 +377,20 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         }
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
-                    totalBytesExpectedToWrite: Int64) {
-        guard let index = index(downloadTask) else { return }
-        records[index].received = totalBytesWritten
-        records[index].expected = totalBytesExpectedToWrite
+    // Only visible transfer rows sample URLSession. Persist bytes at state transitions.
+    func transferBytes(_ record: DownloadRecord) -> (received: Int64, expected: Int64) {
+        guard let task = tasks[record.id], task.countOfBytesReceived > 0 else {
+            return (record.received, record.expected)
+        }
+        return (task.countOfBytesReceived, task.countOfBytesExpectedToReceive)
+    }
+
+    private func snapshotTransfer(at index: Int) {
+        var record = records[index]
+        let bytes = transferBytes(record)
+        record.received = bytes.received
+        record.expected = bytes.expected
+        records[index] = record
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
@@ -375,6 +411,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             try files.moveItem(at: location, to: directory.appendingPathComponent(name))
             records[index].file = name
             records[index].received = (try files.attributesOfItem(atPath: directory.appendingPathComponent(name).path)[.size] as? NSNumber)?.int64Value ?? 0
+            records[index].expected = records[index].received
             records[index].status = "Complete"
             records[index].resumeData = nil
             enforceCacheLimit()
@@ -388,6 +425,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let index = index(task) else { return }
+        if records[index].file == nil { snapshotTransfer(at: index) }
         // The pause callback owns the resume data and releases this slot.
         if records[index].status == "Pausing" {
             // After a relaunch the original cancellation closure no longer exists.
@@ -433,10 +471,17 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     }
 
     private func refreshItems() {
-        items = records.compactMap { record in
-            guard let url = localURL(record), files.fileExists(atPath: url.path) else { return nil }
-            return MediaItem(title: record.item.title, url: url, poster: record.item.poster, posterTitle: record.item.posterTitle, detail: record.item.detail)
-        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        var index: [UUID: MediaItem] = [:]
+        for record in records {
+            guard let url = localURL(record) else { continue }
+            index[record.id] = MediaItem(title: record.item.title, url: url, poster: record.item.poster,
+                                         posterTitle: record.item.posterTitle, detail: record.item.detail)
+        }
+        guard localIndex != index else { return }
+        localIndex = index
+        itemsRevision &+= 1
+        localURLs = Set(index.values.map(\.url))
+        items = records.compactMap { index[$0.id] }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
     private func enforceCacheLimit() {
@@ -465,11 +510,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             _ = try files.attributesOfItem(atPath: url.path)
             return false
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-            record.file = nil
-            record.received = 0
-            record.expected = 0
-            record.resumeData = nil
-            record.status = "Missing"
+            markMissing(&record)
             records[index] = record
             return true
         } catch {
@@ -477,32 +518,12 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         }
     }
 
-    func checkMissingDownloads() {
-        var changed = false
-        for index in records.indices {
-            if reconcileDownload(at: index) { changed = true }
-        }
-        if changed {
-            refreshItems()
-            save()
-        }
-    }
-
-    private func migrateFiles() {
-        for index in records.indices { _ = reconcileDownload(at: index) }
-        let root = URL.documentsDirectory
-        guard let enumerator = files.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles) else { return }
-        let known = Set(records.compactMap { localURL($0)?.standardizedFileURL.path })
-        for case let url as URL in enumerator {
-            guard Catalog.videoExtensions.contains(url.pathExtension.lowercased()),
-                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
-            guard !known.contains(url.standardizedFileURL.path) else { continue }
-            let relative = url.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
-            let size = (try? files.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-            records.append(DownloadRecord(id: UUID(), item: MediaItem(title: url.lastPathComponent, url: url),
-                                          status: "Complete", received: size, expected: size, file: relative,
-                                          relativeToDocuments: true))
-        }
+    private func markMissing(_ record: inout DownloadRecord) {
+        record.file = nil
+        record.received = 0
+        record.expected = 0
+        record.resumeData = nil
+        record.status = "Missing"
     }
 }
 

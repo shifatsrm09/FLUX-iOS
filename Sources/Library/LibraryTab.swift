@@ -11,6 +11,7 @@ struct LibraryTab: View {
     @Environment(\.scenePhase) private var libraryPhase
 
     var body: some View {
+        let activeCount = offline.activeDownloadCount
         NavigationStack {
             VStack(spacing: 0) {
                 HStack {
@@ -29,8 +30,8 @@ struct LibraryTab: View {
                         Image(systemName: "arrow.down.circle")
                             .frame(width: 36, height: 36)
                             .overlay(alignment: .topTrailing) {
-                                if offline.activeDownloadCount > 0 {
-                                    Text(offline.activeDownloadCount > 99 ? "99+" : "\(offline.activeDownloadCount)")
+                                if activeCount > 0 {
+                                    Text(activeCount > 99 ? "99+" : "\(activeCount)")
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 4)
@@ -42,7 +43,7 @@ struct LibraryTab: View {
                             }
                     }
                     .accessibilityLabel("Downloads")
-                    .accessibilityValue(offline.activeDownloadCount == 0 ? "No active downloads" : "\(offline.activeDownloadCount) downloading")
+                    .accessibilityValue(activeCount == 0 ? "No active downloads" : "\(activeCount) downloading")
                     Button { importing = true } label: {
                         Image(systemName: "plus").frame(width: 36, height: 36)
                     }

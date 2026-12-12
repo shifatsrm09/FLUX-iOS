@@ -5,9 +5,10 @@ import Dispatch
 // transfer progress and room membership stay with their individual views.
 @MainActor
 final class HomeUpdates: ObservableObject {
+    let media = HomeMediaCache()
     let library: OfflineLibrary
     let party: TelepartySession
-    let objectWillChange = ObservableObjectPublisher()
+    @Published private var revision = 0
     private var subscription: AnyCancellable?
 
     init(library: OfflineLibrary, party: TelepartySession = .shared) {
@@ -22,6 +23,6 @@ final class HomeUpdates: ObservableObject {
             party.$status.dropFirst().map { _ in () }
         )
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in self?.objectWillChange.send() }
+        .sink { [weak self] _ in self?.revision &+= 1 }
     }
 }

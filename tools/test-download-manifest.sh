@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 source tools/env.sh
 {
     sed '/^enum Catalog {/,$d' Sources/Catalog/Catalog.swift
-    cat Sources/Library/DownloadManifest.swift
+    cat Sources/Library/{DownloadManifest,LibraryFiles}.swift
     cat <<'SWIFT'
 func testManifest() throws {
     let files = FileManager.default
@@ -63,5 +63,36 @@ func testManifest() throws {
     print("PASS: first launch, round trip, archive, backup recovery, missing primary, partial salvage, damaged backup, read failure")
 }
 try testManifest()
+func testFiles() async throws {
+    let files = FileManager.default
+    let root = URL(fileURLWithPath: files.currentDirectoryPath).appendingPathComponent(".scan-" + UUID().uuidString)
+    defer { try? files.removeItem(at: root) }
+    let nested = root.appendingPathComponent("Show/Season")
+    try files.createDirectory(at: nested, withIntermediateDirectories: true)
+    let video = nested.appendingPathComponent("a.mkv")
+    try Data("data".utf8).write(to: video)
+    let worker = LibraryFiles()
+    let first = await worker.scan(root, known: [:], extensions: ["mkv"])
+    precondition(first.additions.count == 1 && first.additions[0].file == "Show/Season/a.mkv")
+    let id = first.additions[0].id
+    let known = [id:video]
+    let second = await worker.scan(root, known: known, extensions: ["mkv"])
+    let reads = await worker.directoryReads
+    precondition(second.missing.isEmpty && second.additions.isEmpty && reads == 3)
+    let temp = nested.appendingPathComponent(".temp.mkv")
+    let size = try await worker.stage(video, at: temp)
+    precondition(size == 4)
+    let staged = await worker.scan(root, known: known, extensions: ["mkv"])
+    precondition(staged.additions.isEmpty)
+    let before = await worker.directoryReads
+    try files.removeItem(at: video)
+    try files.moveItem(at: temp, to: nested.appendingPathComponent("b.mkv"))
+    try files.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: nested.path)
+    let last = await worker.scan(root, known: known, extensions: ["mkv"])
+    let after = await worker.directoryReads
+    precondition(last.missing == [id] && last.additions.map { $0.item.title } == ["b.mkv"] && after == before + 1)
+    print("PASS: 0 unchanged directories reread, 1 nested directory reread, staged copy, deletion and discovery")
+}
+try await testFiles()
 SWIFT
 } | swift -

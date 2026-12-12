@@ -222,6 +222,10 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         self.history = history
         partyPausedTime = nil
         finished = false
+        audioTracks = []
+        subtitleTracks = []
+        audioSignature = []
+        subtitleSignature = []
         subtitleChoiceMade = false
         player.delegate = self
         pauseRequested = false
@@ -317,17 +321,21 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     private func updatePausedProgress() {
         guard let time = partyPausedTime, durationMilliseconds > 0 else { return }
-        position = min(time / durationMilliseconds, 1)
+        let nextPosition = min(time / durationMilliseconds, 1)
+        if position != nextPosition { position = nextPosition }
         lastPosition = position
     }
 
     private func updateTimeLabels(initial: Bool = false) {
         let waitingForSeek = pendingPosition > 0 || seekTarget != nil
         let time = waitingForSeek || initial ? position * durationMilliseconds : max(0, milliseconds)
-        elapsed = Self.formatSeconds(time / 1000)
+        let nextElapsed = Self.formatSeconds(time / 1000)
+        if elapsed != nextElapsed { elapsed = nextElapsed }
         if durationMilliseconds > 0 {
-            durationText = Self.formatSeconds(durationMilliseconds / 1000)
-            remainingText = "-" + Self.formatSeconds(max(0, durationMilliseconds - time) / 1000)
+            let nextDurationText = Self.formatSeconds(durationMilliseconds / 1000)
+            if durationText != nextDurationText { durationText = nextDurationText }
+            let nextRemainingText = "-" + Self.formatSeconds(max(0, durationMilliseconds - time) / 1000)
+            if remainingText != nextRemainingText { remainingText = nextRemainingText }
         }
     }
 
@@ -352,8 +360,23 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     // MARK: - Playback updates and delegate callbacks
 
-    func refresh() {
-        guard url != nil else { return }
+    private var updates = RefreshThrottle()
+    private var lastTracks = -Double.infinity
+    private struct TrackState: Equatable {
+        let name: String
+        let selected: Bool
+        init(_ track: VLCMediaPlayer.Track) {
+            name = track.trackName
+            selected = track.isSelected
+        }
+    }
+    private var audioSignature: [TrackState] = []
+    private var subtitleSignature: [TrackState] = []
+
+    func refresh(periodic: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard url != nil, updates.accept(now, immediate: !periodic) else { return }
+        let previousDuration = durationMilliseconds
         let state = player.state
         videoView.updateVideoGeometry(size: player.videoSize, aspectRatio: player.videoAspectRatio,
                                       fillsContainer: player.videoFitMode == .larger)
@@ -364,7 +387,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             loading = false
             player.stop()
         } else if !failed {
-            loading = state == .opening || (state == .playing && bufferProgress < 1)
+            let nextLoading = state == .opening || (state == .playing && bufferProgress < 1)
+            if loading != nextLoading { loading = nextLoading }
             if state == .playing && player.isSeekable && pendingPosition > 0 {
                 let target = pendingPosition
                 pendingPosition = 0
@@ -382,7 +406,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             if partyPausedTime != nil {
                 updatePausedProgress()
             } else if pendingPosition == 0 && seekTarget == nil && (state == .playing || state == .paused) && player.isSeekable && player.position.isFinite {
-                position = min(max(player.position, 0), 1)
+                let nextPosition = min(max(player.position, 0), 1)
+                if position != nextPosition { position = nextPosition }
                 lastPosition = position
             }
             if state == .stopped && lastPosition >= 0.97 && !finished {
@@ -391,13 +416,37 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 lastPosition = 0
             }
         }
-        playing = isRunning
-        seekable = player.isSeekable
+        let running = isRunning
+        let canSeek = player.isSeekable
+        let changed = playing != running || seekable != canSeek || previousDuration != durationMilliseconds
+        if playing != running { playing = running }
+        if seekable != canSeek { seekable = canSeek }
         updateTimeLabels()
         if seekTarget == nil { finishPictureInPictureSeek() }
-        pictureInPictureController?.invalidatePlaybackState()
-        audioTracks = player.audioTracks
-        subtitleTracks = player.textTracks
+        if changed || !periodic || pictureInPictureActive {
+            pictureInPictureController?.invalidatePlaybackState()
+        }
+        if !periodic || now - lastTracks >= 1 {
+            lastTracks = now
+            refreshTracks()
+        }
+        updateScreenAwake()
+        TelepartySession.shared.ready(!loading && !failed && seekable)
+    }
+
+    private func refreshTracks() {
+        let audio = player.audioTracks
+        let subtitles = player.textTracks
+        let audioState = audio.map(TrackState.init)
+        let subtitleState = subtitles.map(TrackState.init)
+        if audioSignature != audioState {
+            audioSignature = audioState
+            audioTracks = audio
+        }
+        if subtitleSignature != subtitleState {
+            subtitleSignature = subtitleState
+            subtitleTracks = subtitles
+        }
         if !subtitleChoiceMade, UserDefaults.standard.object(forKey: "preferDialogue") as? Bool ?? true,
            let track = subtitleTracks.first(where: {
                let name = $0.trackName.lowercased()
@@ -406,21 +455,20 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             track.isSelectedExclusively = true
             subtitleChoiceMade = true
         }
-        updateScreenAwake()
-        TelepartySession.shared.ready(!loading && !failed && seekable)
     }
 
     func mediaPlayerBufferingChanged(_ progress: Float) {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.url != nil else { return }
-            if self.bufferProgress == 1 && progress < 1 { self.openingSince = Date() }
+            guard (self.bufferProgress < 1) != (progress < 1) else { return }
+            if progress < 1 { self.openingSince = Date() }
             self.bufferProgress = Double(progress)
             self.refresh()
         }
     }
 
     func mediaPlayerTimeChanged(_ notification: Notification) {
-        DispatchQueue.main.async { [weak self] in self?.refresh() }
+        DispatchQueue.main.async { [weak self] in self?.refresh(periodic: true) }
     }
 
     func mediaPlayerStateChanged(_ newState: VLCMediaPlayerState) {

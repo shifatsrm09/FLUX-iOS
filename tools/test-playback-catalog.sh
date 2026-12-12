@@ -7,7 +7,7 @@ source tools/env.sh
     sed -n '/^struct PosterInfo {/,/^}/p' Sources/Catalog/PosterArtwork.swift
     sed -n '/^extension String {/,/^}/p' Sources/FLUXApp.swift
     sed 's/URLSession.shared.data(for: request)/fixture(request)/g' Sources/Catalog/{Catalog,Providers}.swift
-    cat Sources/Player/{EpisodePlaylist,PlaybackHistory}.swift
+    cat Sources/Player/{EpisodePlaylist,PlaybackHistory,RefreshThrottle}.swift Sources/HomeMediaCache.swift
     sed -n '/^struct SearchRequest:/,/^struct SearchResultsView:/p' Sources/Library/ManagementScreens.swift | sed '$d'
     echo 'struct Preview { let durationMilliseconds: Double; let elapsed = "0:00"'
     sed -n '/    func scrubPreview(/,/^}/p' Sources/Player/Playback.swift
@@ -17,16 +17,37 @@ protocol ObservableObject {}
 extension Bundle {
     static var module: Bundle { Bundle(path: FileManager.default.currentDirectoryPath + "/Sources")! }
 }
+actor Counts {
+    var dhaka = 0, posters = 0, active = 0, peak = 0, probes = 0
+    func poster() { posters += 1 }
+    func probe() { probes += 1 }
+    func delay() async throws {
+        dhaka += 1
+        active += 1
+        peak = max(peak, active)
+        defer { active -= 1 }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
+let counts = Counts()
 func fixture(_ request: URLRequest) async throws -> (Data, URLResponse) {
     let url = request.url!
     let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
     let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
     if url.host!.hasPrefix("172.16.50.") {
+        try await counts.delay()
         let fuzzy = body.contains("[a-z]")
         if !fuzzy && url == Catalog.dhaka.first!.url { throw URLError(.timedOut) }
         let found = fuzzy && url == Catalog.dhaka.first!.url
         return (Data((found ? #"{"search":[{"href":"Dexter.mkv","size":100}]}"# : #"{"search":[]}"#).utf8), response)
     }
+    if url.host == "v3-cinemeta.strem.io" {
+        await counts.poster()
+        try await Task.sleep(for: .milliseconds(15))
+        let json = url.path.contains("KnownShow") ? #"{"metas":[{"name":"KnownShow","poster":"https://example.com/poster.jpg"}]}"# : #"{"metas":[]}"#
+        return (Data(json.utf8), response)
+    }
+    await counts.probe()
     let term = url.host == "10.16.100.244" ? String(body.dropFirst(8)) :
         URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first!.value!
     if term == "slow" { try await Task.sleep(for: .seconds(1)) }
@@ -46,6 +67,17 @@ func testPlayback() throws {
     let list = EpisodePlaylist.ordered(for: second, among: all)
     precondition(list.map(\.url) == [first, second, all[5], all[4]].map(\.url))
     precondition(EpisodePlaylist.ordered(for: movie, among: all) == [movie])
+    precondition(EpisodeQueue(list).indices[second.url] == 1)
+    let cache = HomeMediaCache()
+    let data = try JSONEncoder().encode([first,second])
+    precondition(cache.contains(first.url, in: data) && !cache.contains(first.url, in: Data()))
+    precondition(cache.history(data, revision: 1, local: [second.url]) == [second])
+    precondition(cache.history(data, revision: 2, local: [first.url]) == [first])
+    precondition(cache.history(Data(), revision: 2, local: [first.url]).isEmpty)
+    var throttle = RefreshThrottle()
+    let accepted = (0..<1000).filter { throttle.accept(Double($0)/1000, immediate: false) }.count
+    precondition(accepted == 5 && throttle.accept(0.999, immediate: true))
+    print("PASS: 1000 periodic events in one second → 5 refreshes, immediate override, history and bookmark invalidation")
     let a = video("Episode 1",7,"Season 2","Series"), b = video("Episode 1",8,"Season 10","Series")
     precondition(EpisodePlaylist.ordered(for: b, among: [b, a, video("Episode 2",9,"Season 2","Other")]) == [a,b])
     precondition(Preview(durationMilliseconds: 7200000).scrubPreview(0.0025) == "0:18")
@@ -73,6 +105,15 @@ func testPlayback() throws {
     precondition(Catalog.directoryItems(html, base: base).map(\.title) == ["S01","E01.mkv"])
     let picks = Catalog.picks(for:.circle)
     precondition(picks.count == 44 && !picks.contains { $0.url.host == "index.circleftp.net" })
+    let cancelled = Task { try await Catalog.search("unfinished", server: .dhaka, category: nil) }
+    while await counts.dhaka == 0 { await Task.yield() }
+    cancelled.cancel()
+    do {
+        _ = try await cancelled.value
+        preconditionFailure("Cancelled search unexpectedly returned results")
+    } catch is CancellationError {}
+    let stopped = await counts.dhaka
+    precondition(stopped <= 4)
     let recovered = try await Catalog.search("dexterr",server:.dhaka,category:nil)
     precondition(recovered.count == 1)
     for server in [MediaServer.circle,.icc] {
@@ -81,6 +122,35 @@ func testPlayback() throws {
         let fuzzy = try await Catalog.search("spidermann",server:server,category:nil)
         precondition(fuzzy.contains { $0.title == "Spider-Man" })
     }
+    let peak = await counts.peak
+    precondition(peak == 4)
+    for server in [MediaServer.circle,.icc] {
+        let before = await counts.probes
+        _ = try await Catalog.search("unmatchedtitle", server: server, category: nil)
+        let total = await counts.probes - before
+        precondition((1...12).contains(total))
+        _ = try await Catalog.search("unmatchedtitle", server: server, category: nil)
+        let repeated = await counts.probes - before - total
+        precondition(repeated == 1)
+        print("PASS: \(server) miss \(total) requests, repeat \(repeated)")
+    }
+    for title in ["KnownShow","MissingShow"] {
+        await withTaskGroup(of: Bool.self) { group in
+            for i in 1...30 {
+                group.addTask {
+                    let item = video("\(title) S01E\(i)", i)
+                    let result = await Catalog.poster(for: item, info: PosterInfo(item))
+                    return (result != nil) == (title == "KnownShow")
+                }
+            }
+            for await success in group { precondition(success) }
+        }
+        let replay = video("\(title) S01E02",2)
+        _ = await Catalog.poster(for: replay, info: PosterInfo(replay))
+    }
+    let posters = await counts.posters
+    precondition(posters == 3)
+    print("PASS: Dhaka peak \(peak), 30 episodes each for two series → 1 poster hit request + 2 miss requests")
     let store = SearchStore()
     let request = SearchRequest(query:"spiderman",server:.icc)
     store.search(request)

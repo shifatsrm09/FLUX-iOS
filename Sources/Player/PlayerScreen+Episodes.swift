@@ -113,7 +113,7 @@ extension PlayerScreen {
 
     private func adjacentEpisode(_ offset: Int) -> MediaItem? {
         let current = currentItem ?? item
-        guard let index = episodes.firstIndex(where: { $0.url == current.url }),
+        guard let index = playlist.indices[current.url],
               episodes.indices.contains(index + offset) else { return nil }
         return episodes[index + offset]
     }

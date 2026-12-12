@@ -12,9 +12,9 @@ struct DownloadsScreen: View {
             showInLibrary(id)
             dismiss()
         })
-            .onAppear { offline.checkMissingDownloads() }
+            .onAppear { offline.reloadLibrary() }
             .onChange(of: scenePhase) { phase in
-                if phase == .active { offline.checkMissingDownloads() }
+                if phase == .active { offline.reloadLibrary() }
             }
             .navigationTitle("Downloads")
             .navigationBarTitleDisplayMode(.inline)
@@ -114,7 +114,7 @@ struct SearchRequest: Equatable {
         task = Task { [weak self] in
             let result: ResultPage
             do {
-                try await Task.sleep(for: .milliseconds(300))
+                if !retry { try await Task.sleep(for: .milliseconds(request.query.count < 4 ? 550 : 300)) }
                 let found = try await Catalog.search(request.query, server: request.server, category: nil)
                 result = ResultPage(request: request, items: found)
             } catch CatalogSearchError.partial(let found, let count) {

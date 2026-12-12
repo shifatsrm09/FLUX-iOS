@@ -133,14 +133,18 @@ extension Catalog {
             guard let exact = dhakaSearchPattern(query) else { return [] }
             func fetch(_ pattern: String) async -> ([MediaItem], Set<String>) {
                 await withTaskGroup(of: (String, [MediaItem]?).self) { group in
-                    for root in roots {
-                        group.addTask {
-                            (root.id, try? await h5ai(root.url, query: pattern))
-                        }
+                    var remaining = roots.makeIterator()
+                    for _ in 0..<4 {
+                        guard !Task.isCancelled, let root = remaining.next() else { break }
+                        group.addTask { (root.id, try? await h5ai(root.url, query: pattern)) }
                     }
                     var results: [MediaItem] = []
                     var failures = Set<String>()
                     for await (id, items) in group {
+                        if Task.isCancelled { group.cancelAll(); break }
+                        if let root = remaining.next() {
+                            group.addTask { (root.id, try? await h5ai(root.url, query: pattern)) }
+                        }
                         if let items { results += items } else { failures.insert(id) }
                     }
                     return (results, failures)
@@ -150,6 +154,7 @@ extension Catalog {
             try Task.checkCancellation()
             if results.isEmpty, failures.count < roots.count,
                let fuzzy = dhakaSearchPattern(query, allowTypo: true) {
+                try await Task.sleep(for: .milliseconds(200))
                 let retry = await fetch(fuzzy)
                 try Task.checkCancellation()
                 results = retry.0
@@ -171,12 +176,16 @@ extension Catalog {
         var failure: Error?
         var succeeded = false
         func collect(_ terms: [String]) async throws {
-            let fresh = terms.filter { !$0.isEmpty && requested.insert($0.lowercased()).inserted }
+            // Reserve room for a corrected full title after the discovery probes.
+            var fresh: [String] = []
+            for term in terms where !term.isEmpty && requested.count < 12 {
+                if requested.insert(term.lowercased()).inserted { fresh.append(term) }
+            }
             try Task.checkCancellation()
             await withTaskGroup(of: Result<[MediaItem], Error>.self) { group in
                 for term in fresh {
                     group.addTask {
-                        do { return .success(try await providerSearch(term, server: server)) }
+                        do { return .success(try await probe(term, server: server, direct: term == query)) }
                         catch { return .failure(error) }
                     }
                 }
@@ -219,15 +228,20 @@ extension Catalog {
                 return matcher.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)) != nil
             })
         }
+        try await Task.sleep(for: .milliseconds(150))
         try await collect([String(key.prefix(3)), String(key.suffix(4)), String(key.dropFirst().prefix(5))])
+        let partialHits = exactMatches()
+        if !partialHits.isEmpty { return partialHits }
         if nearby().isEmpty {
             // Recover a mistyped first word when the short probes hit the result cap.
             let prefix = Array(key.prefix(7))
-            try await collect(prefix.indices.map { i in
+            try await collect(prefix.indices.prefix(max(0, 9 - requested.count)).map { i in
                 var letters = prefix
                 letters.remove(at: i)
                 return String(letters)
             })
+            let deletionHits = exactMatches()
+            if !deletionHits.isEmpty { return deletionHits }
         }
         // Use the spelling found in actual titles to retrieve more than the
         // first page of broad prefix matches. Never recurse into typo search.
@@ -246,6 +260,19 @@ extension Catalog {
         }
         let recovered = exactMatches()
         return recovered.isEmpty ? nearby() : recovered
+    }
+
+    private static let probes = SearchProbes()
+
+    private static func probe(_ term: String, server: MediaServer, direct: Bool) async throws -> [MediaItem] {
+        try Task.checkCancellation()
+        if direct { return try await providerSearch(term, server: server) }
+        let key = server.rawValue + ":" + term
+        if let cached = await probes.get(key) { return cached }
+        let items = try await providerSearch(term, server: server)
+        try Task.checkCancellation()
+        await probes.store(items, for: key)
+        return items
     }
 
     private static func providerSearch(_ query: String, server: MediaServer) async throws -> [MediaItem] {
@@ -277,4 +304,22 @@ extension Catalog {
 
 enum CatalogSearchError: Error {
     case partial([MediaItem], Int)
+}
+
+// Only auxiliary spelling probes are reusable. Always fetch the user's query.
+private actor SearchProbes {
+    private var entries: [String: (items: [MediaItem], expires: Date)] = [:]
+
+    func get(_ key: String) -> [MediaItem]? {
+        guard let entry = entries[key], entry.expires > Date() else { return nil }
+        return entry.items
+    }
+
+    func store(_ items: [MediaItem], for key: String) {
+        guard items.count <= 200 else { return }
+        if entries.count >= 48, let oldest = entries.min(by: { $0.value.expires < $1.value.expires }) {
+            entries[oldest.key] = nil
+        }
+        entries[key] = (items, Date().addingTimeInterval(20))
+    }
 }

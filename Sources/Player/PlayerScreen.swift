@@ -9,7 +9,8 @@ struct PlayerScreen: View {
     @ObservedObject var party = TelepartySession.shared
     let item: MediaItem
     let onEpisodeChange: (MediaItem) -> Void
-    @State var episodes: [MediaItem] = []
+    @State var playlist = EpisodeQueue([])
+    var episodes: [MediaItem] { playlist.items }
     @State private var roomEpisodeSource: MediaItem?
     @State var currentItem: MediaItem?
     @State var searchSubtitle = false
@@ -318,7 +319,7 @@ struct PlayerScreen: View {
                 candidates = (try? await Catalog.listing(parent)) ?? []
             }
             guard !Task.isCancelled else { return }
-            episodes = EpisodePlaylist.ordered(for: source, among: candidates)
+            playlist = EpisodeQueue(EpisodePlaylist.ordered(for: source, among: candidates))
         }
         .onDisappear {
             if let previousBrightness {
@@ -340,8 +341,9 @@ struct PlayerScreen: View {
         }
         .onChange(of: playback.playing) { _ in scheduleControlsAutoHide() }
         .onReceive(clock) { _ in
-            playback.refresh()
-            if playback.playing { playback.player.rate = party.active ? 1 : speed }
+            playback.refresh(periodic: true)
+            let rate = party.active ? 1 : speed
+            if playback.playing && playback.player.rate != rate { playback.player.rate = rate }
             if autoplayNext && (!party.active || party.isHost) && playback.finished, let next = nextEpisode {
                 playEpisode(next)
             }
@@ -349,8 +351,8 @@ struct PlayerScreen: View {
         .onReceive(party.$requestedMedia) { media in
             guard let media, party.currentMedia?.url == media.url,
                   media.url != (currentItem ?? item).url else { return }
-            if !episodes.contains(where: { $0.url == media.url }) {
-                episodes = []
+            if playlist.indices[media.url] == nil {
+                playlist = EpisodeQueue([])
                 roomEpisodeSource = media
             }
             currentItem = media

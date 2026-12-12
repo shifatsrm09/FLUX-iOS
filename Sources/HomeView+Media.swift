@@ -1,16 +1,13 @@
 import SwiftUI
 
 extension HomeView {
-    var bookmarks: [MediaItem] { decode(bookmarkData) }
-    private var recent: [MediaItem] { decode(recentData) }
+    var bookmarks: [MediaItem] { updates.media.bookmarks(bookmarkData) }
     var continueWatching: [MediaItem] {
-        recent.filter { item in
-            item.kind == .video && (!item.url.isFileURL || offline.items.contains { $0.url == item.url })
-        }
+        updates.media.history(recentData, revision: offline.itemsRevision, local: offline.localURLs)
     }
 
     func actions(_ item: MediaItem) -> AnyView {
-        let saved = bookmarks.contains { $0.id == item.id }
+        let saved = updates.media.contains(item.id, in: bookmarkData)
         return AnyView(Group {
             Button {
                 var updated = bookmarks.filter { $0.id != item.id }
@@ -57,10 +54,6 @@ extension HomeView {
         miniPlayerItem = resolved
         stream = resolved
         if !item.url.isFileURL && UserDefaults.standard.bool(forKey: "viewingCache") { offline.download(item, cached: true) }
-    }
-
-    private func decode(_ data: Data) -> [MediaItem] {
-        (try? JSONDecoder().decode([MediaItem].self, from: data)) ?? []
     }
 
     private func encode(_ items: [MediaItem]) -> Data {

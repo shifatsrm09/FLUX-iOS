@@ -30,9 +30,10 @@ struct ManagedFilesList: View {
     private var chosen: [DownloadRecord] {
         offline.records.filter { selected.contains($0.id) && (completedOnly || $0.file == nil) }
     }
-    private var sharedURLs: [URL] { chosen.compactMap { offline.localItem($0.id)?.url } }
-
     var body: some View {
+        let visible = self.visible
+        let chosen = selected.isEmpty ? [] : self.chosen
+        let sharedURLs = chosen.compactMap { offline.localItem($0.id)?.url }
         VStack(spacing: 0) {
             HStack {
                 if selecting {
@@ -85,13 +86,7 @@ struct ManagedFilesList: View {
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(record.item.title).foregroundStyle(.primary).lineLimit(2)
                                             .multilineTextAlignment(.leading)
-                                        Text("\(record.status) · \(ByteCountFormatter.string(fromByteCount: record.received, countStyle: .file))")
-                                            .font(.caption).foregroundStyle(.secondary)
-                                        if record.status == "Downloading" {
-                                            if record.expected > 0 {
-                                                ProgressView(value: min(Double(record.received), Double(record.expected)), total: Double(record.expected))
-                                            } else { ProgressView() }
-                                        }
+                                        TransferStatus(offline: offline, record: record)
                                     }
                                     Spacer(minLength: 0)
                                 }
@@ -226,5 +221,29 @@ struct ManagedFilesList: View {
             Button("Select") { selecting = true; selected.insert(record.id) }
             Button("Delete permanently", role: .destructive) { askDelete([record.id]) }
         }
+    }
+}
+
+private struct TransferStatus: View {
+    let offline: OfflineLibrary
+    let record: DownloadRecord
+
+    var body: some View {
+        if record.status == "Downloading" {
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                let bytes = offline.transferBytes(record)
+                VStack(alignment: .leading, spacing: 5) {
+                    label(bytes.received)
+                    if bytes.expected > 0 {
+                        ProgressView(value: Double(min(bytes.received, bytes.expected)), total: Double(bytes.expected))
+                    } else { ProgressView() }
+                }
+            }
+        } else { label(record.received) }
+    }
+
+    private func label(_ bytes: Int64) -> some View {
+        Text("\(record.status) · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
+            .font(.caption).foregroundStyle(.secondary)
     }
 }

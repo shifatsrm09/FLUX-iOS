@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import ImageIO
 
 struct PosterInfo {
     let name: String
@@ -35,28 +37,42 @@ struct PosterInfo {
 
 struct PosterArtwork: View {
     let item: MediaItem
-    @State private var resolved: URL?
+    @State private var artwork: UIImage?
+    private static let images = PosterCache<UIImage>(limit: 32)
     @AppStorage("posterLookup") private var lookup = true
 
     var body: some View {
         let info = PosterInfo(item)
         Color.clear.overlay {
-            AsyncImage(url: item.poster ?? resolved) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    fallback(info)
-                }
+            if let artwork {
+                Image(uiImage: artwork).resizable().scaledToFill()
+            } else {
+                fallback(info)
             }
         }
         .clipped()
         .accessibilityHidden(true)
         .task(id: item) {
-            resolved = nil
-            let url = await Catalog.poster(for: item, info: info)
-            if !Task.isCancelled { resolved = url }
+            artwork = nil
+            guard let url = await Catalog.poster(for: item, info: info), !Task.isCancelled else { return }
+            let image = await Self.images.resolve(url.absoluteString) { await Self.thumbnail(url) }
+            if !Task.isCancelled { artwork = image }
         }
         .id(lookup)
+    }
+
+    // Decode once off the main actor and keep card-sized pixels in the shared cache.
+    nonisolated private static func thumbnail(_ url: URL) async -> UIImage? {
+        guard let data = try? await Catalog.request(URLRequest(url: url, timeoutInterval: 15)),
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 720
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
     }
 
     // Desktop Theme.js uses a signed 32-bit hash of the title's UTF-16 units.

@@ -64,3 +64,14 @@ enum EpisodePlaylist {
         }.map(\.media)
     }
 }
+
+struct EpisodeQueue {
+    let items: [MediaItem]
+    let indices: [URL: Int]
+
+    init(_ items: [MediaItem]) {
+        self.items = items
+        indices = Dictionary(items.enumerated().map { ($0.element.url, $0.offset) },
+                             uniquingKeysWith: { first, _ in first })
+    }
+}

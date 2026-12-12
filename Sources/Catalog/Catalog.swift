@@ -79,6 +79,21 @@ enum Catalog {
     }
 
     static func picks(for server: MediaServer) -> [MediaItem] {
+        picksByServer[server] ?? []
+    }
+
+    private static let picksByServer = Dictionary(uniqueKeysWithValues: MediaServer.allCases.map { ($0, makePicks($0)) })
+    private static let posters: [URL: URL] = {
+        var result: [URL: URL] = [:]
+        for pick in topPicks {
+            for url in [pick.url, pick.altUrl, pick.circleUrl].compactMap({ $0 }) where result[url] == nil {
+                result[url] = pick.posterUrl
+            }
+        }
+        return result
+    }()
+
+    private static func makePicks(_ server: MediaServer) -> [MediaItem] {
         topPicks.compactMap { pick in
             let url: URL?
             switch server {
@@ -91,20 +106,22 @@ enum Catalog {
         }
     }
 
-    private static let posterCache = NSCache<NSString, NSURL>()
+    private static let posterCache = PosterCache<URL>(limit: 512)
 
     static func poster(for item: MediaItem, info: PosterInfo) async -> URL? {
         if let poster = item.poster { return poster }
         let streamURL = circleStreamURL(item.url)
-        if let pick = topPicks.first(where: {
-            $0.url == item.url || $0.altUrl == item.url || $0.circleUrl == streamURL
-        }), let poster = pick.posterUrl { return poster }
+        if let poster = posters[streamURL] ?? posters[item.url] { return poster }
 
         guard UserDefaults.standard.object(forKey: "posterLookup") as? Bool ?? true else { return nil }
         let key = PosterInfo.key(info.name)
         guard !key.isEmpty else { return nil }
-        let cacheKey = "\(info.series):\(key):\(info.year ?? "")" as NSString
-        if let cached = posterCache.object(forKey: cacheKey) { return cached as URL }
+        let cacheKey = "\(info.series):\(key):\(info.year ?? "")"
+        guard !Task.isCancelled else { return nil }
+        return await posterCache.resolve(cacheKey) { await lookup(info, key: key) }
+    }
+
+    private static func lookup(_ info: PosterInfo, key: String) async -> URL? {
         guard let encoded = info.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
         for type in info.series ? ["series", "movie"] : ["movie", "series"] {
             guard !Task.isCancelled,
@@ -117,7 +134,6 @@ enum Catalog {
                     guard let name = meta["name"] as? String, PosterInfo.key(name) == key,
                           let poster = meta["poster"] as? String, let result = MediaItem.webURL(poster) else { continue }
                     if let year = info.year, let release = meta["releaseInfo"] as? String, !release.hasPrefix(year) { continue }
-                    posterCache.setObject(result as NSURL, forKey: cacheKey)
                     return result
                 }
             } catch { continue }
@@ -251,4 +267,35 @@ private struct CirclePost: Decodable {
 
     let title: String
     let content: Content
+}
+
+actor PosterCache<Value: Sendable> {
+    private final class Entry {
+        let value: Value?
+        let expires: Date
+        init(_ value: Value?) {
+            self.value = value
+            expires = Date().addingTimeInterval(value == nil ? 60 : 3600)
+        }
+    }
+
+    private var pending: [String: Task<Value?, Never>] = [:]
+    private let results = NSCache<NSString, Entry>()
+
+    init(limit: Int) {
+        results.countLimit = limit
+    }
+
+    func resolve(_ key: String, lookup: @escaping @Sendable () async -> Value?) async -> Value? {
+        if let hit = results.object(forKey: key as NSString), hit.expires > Date() { return hit.value }
+        if let task = pending[key] { return await task.value }
+        guard !Task.isCancelled else { return nil }
+        // A disappearing card must not cancel another episode's lookup.
+        let task = Task { await lookup() }
+        pending[key] = task
+        let result = await task.value
+        pending[key] = nil
+        results.setObject(Entry(result), forKey: key as NSString)
+        return result
+    }
 }

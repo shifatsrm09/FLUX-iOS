@@ -36,7 +36,8 @@ struct TelepartyMiniPlayer: View {
     @Binding var miniPlayerItem: MediaItem?
     let searchFocused: Bool
     let dismissSearchKeyboard: () -> Void
-    @ObservedObject private var sharedPlayback = Playback.shared
+    private let sharedPlayback = Playback.shared
+    @State private var playing = Playback.shared.playing
 
     var body: some View {
         HStack(spacing: 12) {
@@ -66,7 +67,7 @@ struct TelepartyMiniPlayer: View {
             Button {
                 sharedPlayback.toggle()
             } label: {
-                Image(systemName: sharedPlayback.playing ? "pause.fill" : "play.fill")
+                Image(systemName: playing ? "pause.fill" : "play.fill")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
@@ -93,6 +94,7 @@ struct TelepartyMiniPlayer: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .padding(.horizontal, 10)
         .padding(.bottom, 56)
+        .onReceive(sharedPlayback.$playing) { playing = $0 }
         .overlay {
             if searchFocused {
                 Color.clear.contentShape(Rectangle())
