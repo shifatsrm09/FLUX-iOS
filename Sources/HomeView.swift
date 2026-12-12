@@ -611,12 +611,7 @@ private struct PosterCard: View {
     }
 
     private var posterImage: some View {
-        AsyncImage(url: item.poster) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Rectangle().fill(.thinMaterial)
-                .overlay(Image(systemName: "film").font(.title))
-        }
+        PosterArtwork(item: item)
     }
 }
 
@@ -646,6 +641,7 @@ struct MediaRow: View {
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
     var openFolder: ((MediaItem) -> Void)? = nil
+    var showPoster = false
 
     var body: some View {
         Group {
@@ -672,16 +668,21 @@ struct MediaRow: View {
     }
 
     private var label: some View {
-        Label {
+        HStack(spacing: 12) {
+            if showPoster {
+                PosterArtwork(item: item)
+                    .frame(width: 62, height: 93)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: item.kind == .video ? "play.rectangle" : "folder")
+                    .foregroundStyle(Color.fluxAccent)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title)
                 if let detail = item.detail, detail != item.title {
                     Text(detail).font(.caption).foregroundStyle(.secondary)
                 }
             }
-        } icon: {
-            Image(systemName: item.kind == .video ? "play.rectangle" : "folder")
-                .foregroundStyle(Color.fluxAccent)
         }
     }
 }
@@ -714,6 +715,10 @@ struct CatalogFolder: View {
                     ForEach(matches) { row in
                         MediaRow(item: row, play: { selected in
                             var selected = selected
+                            if selected.poster == nil { selected.poster = item.poster }
+                            if item.kind == .icc || item.kind == .circlePost {
+                                selected.posterTitle = item.title
+                            }
                             selected.episodes = items.filter { $0.kind == .video }.map {
                                 MediaItem.EpisodeReference(title: $0.title, url: $0.url, season: $0.detail)
                             }

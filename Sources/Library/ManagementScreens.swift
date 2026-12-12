@@ -177,7 +177,7 @@ struct SearchResultsView: View {
                 DhakaSearchCards(items: store.items, play: play, actions: actions)
             } else {
                 ForEach(store.items) { item in
-                    MediaRow(item: item, play: play, actions: actions, openFolder: openFolder)
+                    MediaRow(item: item, play: play, actions: actions, openFolder: openFolder, showPoster: true)
                 }
             }
         }
@@ -255,24 +255,15 @@ private struct DhakaSearchCards: View {
 private struct SearchCard: View {
     let item: MediaItem
     let folder: Bool
-    @State private var poster: URL?
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                if let poster {
-                    AsyncImage(url: poster) { image in image.resizable().scaledToFill() } placeholder: { Color.gray.opacity(0.22) }
-                } else {
-                    Rectangle().fill(folder ? Color.gray.opacity(0.22) : Color.fluxAccent.opacity(0.22))
-                    Image(systemName: folder ? "folder.fill" : "play.rectangle.fill")
-                        .font(.system(size: 34)).foregroundStyle(folder ? Color.secondary : Color.fluxAccent)
-                }
-            }
-            .frame(height: 150).clipShape(RoundedRectangle(cornerRadius: 10))
+            PosterArtwork(item: item)
+                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
             Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(3, reservesSpace: true)
             Text(item.detail ?? (folder ? "Folder" : item.url.pathExtension.uppercased()))
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: item.id) { poster = await Catalog.poster(for: item) }
     }
 }

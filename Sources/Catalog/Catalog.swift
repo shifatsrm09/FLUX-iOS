@@ -12,6 +12,7 @@ struct MediaItem: Codable, Hashable, Identifiable {
     let url: URL
     var kind: Kind = .video
     var poster: URL? = nil
+    var posterTitle: String? = nil
     var detail: String? = nil
     var episodes: [EpisodeReference]? = nil
 
@@ -75,20 +76,32 @@ enum Catalog {
         }
     }
 
-    static func poster(for item: MediaItem) async -> URL? {
-        let raw = item.title.removingPercentEncoding ?? item.title
-        let year = raw.range(of: #"\b(19|20)\d{2}\b"#, options: .regularExpression).map { String(raw[$0]) }
-        let isSeries = item.kind == .directory || raw.localizedCaseInsensitiveContains("series") || raw.localizedCaseInsensitiveContains("season")
-        let clean = raw.replacingOccurrences(of: #"\[[^\]]*\]|\([^\)]*\d{4}[^\)]*\)|\b\d{4}\b|\b(1080p|720p|2160p|BluRay|WEBRip|x265|HEVC|Dual Audio)\b"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return nil }
-        for type in isSeries ? ["series", "movie"] : ["movie", "series"] {
-            guard let encoded = clean.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), let url = URL(string: "https://v3-cinemeta.strem.io/catalog/\(type)/top/search=\(encoded).json") else { continue }
+    private static let posterCache = NSCache<NSString, NSURL>()
+    private static let posterPicks = bundled("topPicks", as: [Pick].self) ?? []
+
+    static func poster(for item: MediaItem, info: PosterInfo) async -> URL? {
+        if let poster = item.poster { return poster }
+        if let pick = posterPicks.first(where: {
+            $0.url == item.url || $0.altUrl == item.url || $0.circleUrl == item.url
+        }), let poster = pick.posterUrl { return poster }
+
+        let key = PosterInfo.key(info.name)
+        guard !key.isEmpty else { return nil }
+        let cacheKey = "\(info.series):\(key):\(info.year ?? "")" as NSString
+        if let cached = posterCache.object(forKey: cacheKey) { return cached as URL }
+        guard let encoded = info.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        for type in info.series ? ["series", "movie"] : ["movie", "series"] {
+            guard !Task.isCancelled,
+                  let url = URL(string: "https://v3-cinemeta.strem.io/catalog/\(type)/top/search=\(encoded).json") else { return nil }
             do {
-                let (data, _) = try await URLSession.shared.data(from: url)
-                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], let metas = object["metas"] as? [[String: Any]] else { continue }
+                let data = try await request(URLRequest(url: url, timeoutInterval: 10))
+                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let metas = object["metas"] as? [[String: Any]] else { continue }
                 for meta in metas {
-                    guard let name = meta["name"] as? String, name.localizedCaseInsensitiveContains(clean), let poster = meta["poster"] as? String, let result = URL(string: poster) else { continue }
-                    if let year, let release = meta["releaseInfo"] as? String, !release.contains(year) { continue }
+                    guard let name = meta["name"] as? String, PosterInfo.key(name) == key,
+                          let poster = meta["poster"] as? String, let result = MediaItem.webURL(poster) else { continue }
+                    if let year = info.year, let release = meta["releaseInfo"] as? String, !release.hasPrefix(year) { continue }
+                    posterCache.setObject(result as NSURL, forKey: cacheKey)
                     return result
                 }
             } catch { continue }
