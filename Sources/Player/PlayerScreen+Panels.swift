@@ -77,7 +77,7 @@ extension PlayerScreen {
                             ForEach(VLCAspectOption.allCases) { option in
                                 let isSelected = aspectOption == option
                                 Button {
-                                    playback.selectAspect(option)
+                                    chooseAspect(option)
                                     showCenterHUD(option.rawValue)
                                     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
                                         showAspectSheet = false

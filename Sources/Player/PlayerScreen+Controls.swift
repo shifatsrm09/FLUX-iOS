@@ -109,7 +109,7 @@ extension PlayerScreen {
             HStack {
                 HStack(spacing: 10) {
                     Button {
-                        locked = true
+                        setPlayerLocked(true)
                         showUnlockHint = false
                         hideControlsWorkItem?.cancel()
                     } label: {
@@ -118,7 +118,7 @@ extension PlayerScreen {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Lock playback controls")
+                    .accessibilityLabel("Lock playback controls and rotation")
 
                     Button {
                         hideControlsWorkItem?.cancel()
@@ -200,7 +200,7 @@ extension PlayerScreen {
                             let all = VLCAspectOption.allCases
                             if let idx = all.firstIndex(of: aspectOption) {
                                 let next = all[(idx + 1) % all.count]
-                                playback.selectAspect(next)
+                                chooseAspect(next)
                                 showCenterHUD(next.rawValue)
                             }
                             scheduleControlsAutoHide()

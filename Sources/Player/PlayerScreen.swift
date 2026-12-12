@@ -25,6 +25,7 @@ struct PlayerScreen: View {
     @AppStorage("controlsTimeout") private var controlsTimeout = 4
     var aspectOption: VLCAspectOption { playback.aspectOption }
     @State var isLandscape = false
+    @AppStorage("landscapeAspect") private var landscapeAspect = VLCAspectOption.original.rawValue
     @AppStorage("showRemainingTime") var showRemainingTime = false
     @State private var brightness: Double = Double(UIScreen.main.brightness)
     @State private var volume: Double = Double(AVAudioSession.sharedInstance().outputVolume)
@@ -52,17 +53,8 @@ struct PlayerScreen: View {
                 .background {
                     GeometryReader { geometry in
                         Color.clear
-                            .onChange(of: geometry.size) { size in
-                                guard size.width > 0, size.height > 0, size.width != size.height else { return }
-                                let landscape = size.width > size.height
-                                if !landscape && isLandscape {
-                                    playback.selectAspect(.original)
-                                }
-                                isLandscape = landscape
-                            }
-                            .onAppear {
-                                isLandscape = geometry.size.width > geometry.size.height
-                            }
+                            .onAppear { updateAspect(for: geometry.size, initial: true) }
+                            .onChange(of: geometry.size) { updateAspect(for: $0) }
                     }
                 }
                 .ignoresSafeArea()
@@ -235,7 +227,7 @@ struct PlayerScreen: View {
                 VStack {
                     HStack {
                         Button {
-                            locked = false
+                            setPlayerLocked(false)
                             showUnlockHint = false
                             showControls = true
                             scheduleControlsAutoHide()
@@ -244,7 +236,7 @@ struct PlayerScreen: View {
                                 .frame(width: 40, height: 40)
                                 .background(.black.opacity(0.55), in: Circle())
                         }
-                        .accessibilityLabel("Unlock playback controls")
+                        .accessibilityLabel("Unlock playback controls and rotation")
                         Spacer()
                     }
                     Spacer()
@@ -301,7 +293,7 @@ struct PlayerScreen: View {
         .foregroundStyle(.white)
         .statusBarHidden(!showControls)
         .onAppear {
-            AppDelegate.orientationLock = [.portrait, .landscapeLeft, .landscapeRight]
+            updateOrientationPolicy(locked: locked)
             playback.attachParty()
             if playback.currentURL != item.url {
                 playback.start(item.url)
@@ -320,8 +312,7 @@ struct PlayerScreen: View {
         }
         .onDisappear {
             if !playback.preservesBackgroundVideo {
-                AppDelegate.orientationLock = .portrait
-                requestOrientation(landscape: false)
+                applyOrientationMask(.portrait, request: true)
             }
             hideControlsWorkItem?.cancel()
             hudWorkItem?.cancel()
@@ -430,8 +421,61 @@ struct PlayerScreen: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(controlsTimeout), execute: item)
     }
 
+    // A portrait fit is temporary. Only explicit landscape selections are saved.
+    func chooseAspect(_ option: VLCAspectOption) {
+        if isLandscape { landscapeAspect = option.rawValue }
+        playback.selectAspect(option)
+    }
+
+    private func updateAspect(for size: CGSize, initial: Bool = false) {
+        guard size.width > 0, size.height > 0, size.width != size.height else { return }
+        let landscape = size.width > size.height
+        guard initial || landscape != isLandscape else { return }
+        isLandscape = landscape
+        let saved = VLCAspectOption(rawValue: landscapeAspect) ?? .original
+        let target: VLCAspectOption = landscape ? saved : .original
+        if playback.aspectOption != target { playback.selectAspect(target) }
+    }
+
+    private var playerScene: UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+    }
+
+    func setPlayerLocked(_ value: Bool) {
+        locked = value
+        updateOrientationPolicy(locked: value)
+    }
+
+    private func updateOrientationPolicy(locked: Bool) {
+        guard locked else {
+            applyOrientationMask([.portrait, .landscapeLeft, .landscapeRight], request: false)
+            return
+        }
+        // Lock the exact interface side, including when the phone is lying flat.
+        let mask: UIInterfaceOrientationMask
+        switch playerScene?.interfaceOrientation {
+        case .landscapeLeft: mask = .landscapeLeft
+        case .landscapeRight: mask = .landscapeRight
+        case .portrait: mask = .portrait
+        default: mask = isLandscape ? .landscapeRight : .portrait
+        }
+        applyOrientationMask(mask, request: true)
+    }
+
+    private func applyOrientationMask(_ mask: UIInterfaceOrientationMask, request: Bool) {
+        AppDelegate.orientationLock = mask
+        guard let scene = playerScene else { return }
+        var controller = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+        while let current = controller {
+            current.setNeedsUpdateOfSupportedInterfaceOrientations()
+            controller = current.presentedViewController
+        }
+        if request { scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) }
+    }
+
     func requestOrientation(landscape: Bool) {
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        guard !locked, let scene = playerScene else { return }
         let mask: UIInterfaceOrientationMask = landscape ? .landscapeRight : .portrait
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
     }

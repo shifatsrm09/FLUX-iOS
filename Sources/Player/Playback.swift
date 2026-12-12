@@ -91,6 +91,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func applicationPhaseChanged(_ phase: ScenePhase) {
         backgroundPause?.cancel()
+        if currentURL != nil { updateScreenAwake() }
         if phase == .active && !pictureInPictureActive {
             if videoView.holdsInlineLayout {
                 videoView.restoreInlineLayout()
@@ -153,9 +154,11 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             self.seekTarget = nil
             self.seekIssuedAt = nil
             let target = min(Double(Int32.max), max(0, time))
+            self.pauseRequested = !playing
             self.partyPausedTime = playing ? nil : target
             if !playing {
                 self.player.pause()
+                self.updateScreenAwake()
                 self.playing = false
                 self.updatePausedProgress()
                 self.updateTimeLabels()
@@ -193,7 +196,17 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var lastPosition = 0.0
     private var selectedDialogue = false
     private var bufferProgress = 1.0
-    private var previousIdleTimer: Bool?
+    // VLC can still report playback for a few callbacks after a pause request.
+    private var pauseRequested = false
+
+    private func updateScreenAwake() {
+        let keepAwake = url != nil && !pauseRequested && !failed && isRunning && player.state != .paused
+        let app = UIApplication.shared
+        if app.isIdleTimerDisabled != keepAwake {
+            app.isIdleTimerDisabled = keepAwake
+        }
+    }
+
     private var openingSince = Date()
 
     func start(_ url: URL) {
@@ -204,7 +217,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         finished = false
         selectedDialogue = false
         player.delegate = self
-        if previousIdleTimer == nil { previousIdleTimer = UIApplication.shared.isIdleTimerDisabled }
+        pauseRequested = false
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
         pendingPosition = TelepartySession.shared.active ? 0 : savedPosition(for: url)
@@ -232,8 +245,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func pause() {
         partyControl("pause", playing: false)
+        pauseRequested = true
         player.pause()
-        UIApplication.shared.isIdleTimerDisabled = previousIdleTimer ?? false
+        updateScreenAwake()
         storePosition()
     }
 
@@ -245,6 +259,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         } else {
             let resumeTime = milliseconds
             partyPausedTime = nil
+            pauseRequested = false
             player.play()
             partyControl("play", time: resumeTime, playing: true)
         }
@@ -357,7 +372,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             track.isSelectedExclusively = true
             selectedDialogue = true
         }
-        UIApplication.shared.isIdleTimerDisabled = playing || previousIdleTimer == true
+        updateScreenAwake()
         TelepartySession.shared.ready(!loading && !failed && seekable)
     }
 
@@ -392,8 +407,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         pendingPosition = 0
         player.delegate = nil
         player.stop()
-        UIApplication.shared.isIdleTimerDisabled = previousIdleTimer ?? false
-        previousIdleTimer = nil
+        updateScreenAwake()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
