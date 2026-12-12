@@ -82,7 +82,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                     if UIApplication.shared.applicationState == .active {
                         self.videoView.restoreInlineLayout()
                     }
-                    if UIApplication.shared.applicationState == .background { self.pause() }
+                    if UIApplication.shared.applicationState == .background { self.pauseForBackground() }
                 }
             }
         }
@@ -92,6 +92,11 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     func applicationPhaseChanged(_ phase: ScenePhase) {
         backgroundPause?.cancel()
         if currentURL != nil { updateScreenAwake() }
+        if phase == .active, TelepartySession.shared.active {
+            TelepartySession.shared.resumeConnection()
+            // The mini-player has no full-screen timer to trigger alignment.
+            refresh()
+        }
         if phase == .active && !pictureInPictureActive {
             if videoView.holdsInlineLayout {
                 videoView.restoreInlineLayout()
@@ -106,7 +111,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.pictureInPictureGeneration == generation,
                   UIApplication.shared.applicationState == .background, !self.pictureInPictureActive else { return }
-            self.pause()
+            self.pauseForBackground()
         }
         backgroundPause = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
@@ -243,8 +248,18 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         TelepartySession.shared.opened(MediaItem(title: url.lastPathComponent, url: url))
     }
 
+    private func pauseForBackground() {
+        guard currentURL != nil else { return }
+        TelepartySession.shared.suspendLocalPlayback()
+        pauseLocally()
+    }
+
     func pause() {
         partyControl("pause", playing: false)
+        pauseLocally()
+    }
+
+    private func pauseLocally() {
         pauseRequested = true
         player.pause()
         updateScreenAwake()

@@ -21,7 +21,7 @@ enum SHA256 {
     }
 }
 extension Bundle {
-    static var module: Bundle { Bundle(path: FileManager.default.currentDirectoryPath + "/Sources/FLUX")! }
+    static var module: Bundle { Bundle(path: FileManager.default.currentDirectoryPath + "/Sources")! }
 }
 final class TelepartyTransport {
     static var latest: TelepartyTransport!
@@ -88,8 +88,23 @@ final class TelepartyTransport {
         try send("ts", seq: 5, ["p": transport.username, "q": q, "r": q + 100000, "s": q + 100000])
         try send("state", seq: 6, ["id": id, "t": 15000, "p": 0, "rev": 5, "ht": q + 100000])
         session.ready(true); precondition(applied.last!.0 == 15000 && !applied.last!.1)
+        let second = "df:node:172.16.50.14/TV/Dexter/Season%201/Episode02.mkv"
+        try send("open", seq: 7, ["id": second, "n": "Episode 2", "rev": 6])
+        let remote = session.requestedMedia!
+        precondition(remote.title == "Episode 2")
+        session.opened(remote)
+        session.opened(TelepartyMedia.decode(id, title: "Episode 1")!)
+        precondition(session.requestedMedia == nil && session.currentMedia?.title == "Episode 1")
+        let appliedBeforeSuspension = applied.count
+        session.suspendLocalPlayback()
+        try send("pause", seq: 8, ["t": 73000, "rev": 8])
+        session.ready(true)
+        precondition(applied.count == appliedBeforeSuspension)
+        session.resumeConnection()
+        session.ready(true)
+        precondition(applied.last!.0 == 73000 && !applied.last!.1)
         session.leave()
-        try send("play", seq: 7, ["t": 0, "rev": 10])
+        try send("play", seq: 9, ["t": 0, "rev": 10])
         precondition(!session.active && session.currentMedia == nil)
         let host = TelepartySession(), hostTransport = TelepartyTransport.latest!
         let item = TelepartyMedia.decode(id, title: "Dexter")!
@@ -98,7 +113,36 @@ final class TelepartyTransport {
         RunLoop.current.run(until: Date().addingTimeInterval(1.4))
         precondition(host.active && host.isHost && host.currentMedia == item)
         precondition(hostTransport.events().contains { $0["e"] as? String == "state" })
+        var restored: (Double, Bool)?
+        host.applyPlayback = { restored = ($0, $1) }
+        host.suspendLocalPlayback()
+        host.snapshot = { (60000, 3600000, false) }
+        let eventCount = hostTransport.events().count
+        host.ready(true)
+        host.resumeConnection()
+        precondition(!hostTransport.events().dropFirst(eventCount).contains { ["state", "pause"].contains($0["e"] as? String ?? "") })
+        host.ready(true)
+        precondition(restored!.0 >= 60000 && restored!.1)
+        host.localControl("pause", position: 64000, playing: false)
+        precondition(hostTransport.events().last?["e"] as? String == "pause")
+        host.suspendLocalPlayback()
+        host.resumeConnection()
+        host.ready(true)
+        precondition(restored!.0 == 64000 && !restored!.1)
         host.leave()
+        for valid in ["icc:node:10.16.100.244/a.mp4", "circle:node:index.circleftp.net/a.mkv",
+                      "circle:node:15.1.4.2/a.mkv", "bdix:172.16.50.7/a.mp4", "icc:play:123", "circle:post:456"] {
+            precondition(TelepartyMedia.decode(valid, title: "") != nil, valid)
+        }
+        for invalid in ["df:node:example.org/a.mkv", "icc:node:10.16.100.244.example.org/a.mp4",
+                        "circle:node:notcircleftp.net/a.mkv", "bdix:example.org/a.mkv", "df:node:10.16.100.244/a.mp4",
+                        "df:node:172.16.50.300/a.mkv", "df:node:172.16.50.14:9999/a.mkv",
+                        "circle:node:15.1.4.2/a.mkv?x=1", "icc:node:10.16.100.244/a.mp4#fragment"] {
+            precondition(TelepartyMedia.decode(invalid, title: "") == nil, invalid)
+        }
+        let page = TelepartyMedia.decode("icc:play:123", title: "")!
+        precondition(!TelepartyMedia.acceptsResolvedVideo(item, from: page))
+        print("PASS: episode supersession, background suspension, explicit pause, provider validation")
         precondition(TelepartyMedia.decode("df:node:172.16.50.14/%2e%2e/private", title: "") == nil)
         print("PASS: room hashing, host existing playback, join, remote open, buffering, pause/seek, duplicate/stale suppression, outgoing playback, clock exchange, leave, path validation")
     }

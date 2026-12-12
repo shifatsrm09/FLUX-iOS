@@ -107,7 +107,7 @@ struct TelepartyScreen: View {
                         }
                     } else {
                         VStack(spacing: 8) {
-                            if let item = party.currentMedia {
+                            if let item = party.currentMedia, item.kind == .video {
                                 Button {
                                     party.requestedMedia = item
                                     close()

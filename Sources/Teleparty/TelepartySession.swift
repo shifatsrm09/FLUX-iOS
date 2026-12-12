@@ -42,6 +42,7 @@ final class TelepartySession: ObservableObject {
     private var mediaResolution: Task<Void, Never>?
     private var generation = UUID()
     private var awaitingAlignment = false
+    private var locallySuspended = false
     private var lastCorrection = 0.0
     private var lastReadiness = ""
     private var lastStateRequest = 0.0
@@ -77,6 +78,7 @@ final class TelepartySession: ObservableObject {
         disconnect(); code = ""; status = "Not connected"; error = nil
     }
     private func disconnect() {
+        locallySuspended = false
         generation = UUID(); schedule?.cancel(); discovery?.invalidate(); timer?.invalidate()
         mediaResolution?.cancel(); mediaResolution = nil
         transport.close(); active = false; connecting = false; memberCount = 0
@@ -94,6 +96,11 @@ final class TelepartySession: ObservableObject {
         publish(type: "presence"); event("syncme"); clockPing()
         if isHost, let item = playerMedia {
             opened(item)
+            if let sample = snapshot?() {
+                playing = sample.playing
+                position = max(0, sample.position)
+                timestamp = hostNow
+            }
             sendState()
         }
     }
@@ -175,6 +182,9 @@ final class TelepartySession: ObservableObject {
         playerMedia = item
         guard active else { return }
         if currentMedia?.url == item.url { awaitingAlignment = true; event("syncme"); return }
+        // A local selection supersedes any previously published remote open.
+        mediaResolution?.cancel()
+        requestedMedia = nil
         guard TelepartyMedia.encode(item.url) != nil else {
             error = "This item cannot be shared with desktop Teleparty. Choose a media-server stream."; return
         }
@@ -182,11 +192,29 @@ final class TelepartySession: ObservableObject {
         var data = mediaData(); data["t"] = 0
         event("open", data)
     }
+    // The room timeline keeps running while this device has no video output.
+    func suspendLocalPlayback() {
+        guard active, !locallySuspended, let currentMedia, currentMedia.url == playerMedia?.url else { return }
+        if !awaitingAlignment, let sample = snapshot?(), sample.playing {
+            position = max(0, sample.position)
+            timestamp = hostNow
+            pendingHostTimestamp = nil
+        }
+        locallySuspended = true
+    }
+
     func resumeConnection() {
         guard active else { return }
+        if locallySuspended {
+            locallySuspended = false
+            awaitingAlignment = true
+        }
         publish(type: "presence")
         clockPing()
-        if isHost { sendState() } else { event("syncme") }
+        if isHost {
+            // Don't publish VLC's temporary local pause before realignment.
+            if !awaitingAlignment { sendState() }
+        } else { event("syncme") }
     }
     private func openRemote(_ item: MediaItem) {
         mediaResolution?.cancel()
@@ -195,15 +223,15 @@ final class TelepartySession: ObservableObject {
         mediaResolution = Task { @MainActor [weak self] in
             do {
                 let items = try await Catalog.listing(item)
-                guard let self, !Task.isCancelled, self.generation == token else { return }
-                guard let video = items.first(where: { $0.kind == .video }) else {
+                guard let self, !Task.isCancelled, self.generation == token, self.currentMedia?.url == item.url else { return }
+                guard let video = items.first(where: { TelepartyMedia.acceptsResolvedVideo($0, from: item) }) else {
                     self.error = "The shared media page did not contain a playable video. Open an episode on desktop first."
                     return
                 }
                 self.currentMedia = video
                 self.requestedMedia = video
             } catch {
-                guard let self, !Task.isCancelled, self.generation == token else { return }
+                guard let self, !Task.isCancelled, self.generation == token, self.currentMedia?.url == item.url else { return }
                 self.error = "Could not open the shared video: \(error.localizedDescription)"
                 self.event("mismatch", ["s": item.url.host ?? "media server"])
             }
@@ -214,7 +242,7 @@ final class TelepartySession: ObservableObject {
         return ["id": id, "n": String(item.title.prefix(300)), "rev": revision, "ht": hostNow]
     }
     private func sendState() {
-        guard isHost || offset != nil,
+        guard !locallySuspended, !awaitingAlignment, isHost || offset != nil,
               let sample = snapshot?(), currentMedia != nil, currentMedia?.url == playerMedia?.url else { return }
         var data = mediaData(); guard !data.isEmpty else { return }
         data["t"] = sample.position; data["d"] = sample.duration; data["p"] = sample.playing ? 1 : 0
@@ -228,7 +256,7 @@ final class TelepartySession: ObservableObject {
         event(name, ["t": self.position, "rev": revision, "ht": timestamp])
     }
     func ready(_ ready: Bool) {
-        guard active else { return }
+        guard active, !locallySuspended else { return }
         let state = ready ? "r" : "b"
         if state != lastReadiness { lastReadiness = state; event("rd", ["s": state, "t": snapshot?().position ?? 0, "rev": revision]) }
         guard ready, currentMedia?.url == playerMedia?.url else { return }
@@ -243,7 +271,10 @@ final class TelepartySession: ObservableObject {
         }
     }
     private var expectedPosition: Double { max(0, position + (playing ? max(0, hostNow - timestamp) : 0)) }
-    private func align() { applyPlayback?(expectedPosition, playing) }
+    private func align() {
+        guard !locallySuspended else { return }
+        applyPlayback?(expectedPosition, playing)
+    }
     private func handle(_ name: String, _ data: [String: Any], sender: String) {
         if name == "syncme" { sendState(); return }
         if name == "ts", let q = data["q"] as? Double {

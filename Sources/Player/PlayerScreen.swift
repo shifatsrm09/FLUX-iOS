@@ -10,6 +10,7 @@ struct PlayerScreen: View {
     let item: MediaItem
     let onEpisodeChange: (MediaItem) -> Void
     @State var episodes: [MediaItem] = []
+    @State private var roomEpisodeSource: MediaItem?
     @State var currentItem: MediaItem?
     @State var searchSubtitle = false
     @State var importSubtitle = false
@@ -39,7 +40,6 @@ struct PlayerScreen: View {
     @State var hideControlsWorkItem: DispatchWorkItem?
     @AppStorage("autoplayNext") private var autoplayNext = true
     @Environment(\.dismiss) var dismiss
-    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var playback = Playback.shared
     @State private var showControls = true
     @State var scrubbing = false
@@ -302,14 +302,17 @@ struct PlayerScreen: View {
             }
             scheduleControlsAutoHide()
         }
-        .task {
-            if let references = item.episodes {
+        .task(id: roomEpisodeSource?.url) {
+            let source = roomEpisodeSource ?? item
+            if let references = source.episodes {
                 episodes = references.map { MediaItem(title: $0.title, url: $0.url, detail: $0.season) }
-            } else if item.url.isFileURL {
+            } else if source.url.isFileURL {
                 episodes = OfflineLibrary.shared.items
             } else {
-                let parent = MediaItem(title: "Episodes", url: item.url.deletingLastPathComponent(), kind: .directory)
-                episodes = (try? await Catalog.listing(parent))?.filter { $0.kind == .video } ?? []
+                let parent = MediaItem(title: "Episodes", url: source.url.deletingLastPathComponent(), kind: .directory)
+                let listing = try? await Catalog.listing(parent)
+                guard !Task.isCancelled else { return }
+                episodes = listing?.filter { $0.kind == .video } ?? []
             }
         }
         .onDisappear {
@@ -325,11 +328,6 @@ struct PlayerScreen: View {
                 party.playerMedia = nil
             }
         }
-        .onChange(of: scenePhase) { phase in
-            if phase == .active {
-                party.resumeConnection()
-            }
-        }
         .onChange(of: playback.playing) { _ in scheduleControlsAutoHide() }
         .onReceive(clock) { _ in
             playback.refresh()
@@ -339,9 +337,15 @@ struct PlayerScreen: View {
             }
         }
         .onReceive(party.$requestedMedia) { media in
-            guard let media, media.url != (currentItem ?? item).url else { return }
+            guard let media, party.currentMedia?.url == media.url,
+                  media.url != (currentItem ?? item).url else { return }
+            if !episodes.contains(where: { $0.url == media.url }) {
+                episodes = []
+                roomEpisodeSource = media
+            }
             currentItem = media
-            playback.start(media.url)
+            if playback.currentURL != media.url { playback.start(media.url) }
+            onEpisodeChange(media)
         }
     }
 
