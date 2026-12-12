@@ -84,6 +84,22 @@ struct PlayerScreen: View {
             Color.black.ignoresSafeArea()
 
             VLCVideoSurface(playback: playback)
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear
+                            .onChange(of: geometry.size) { size in
+                                guard size.width > 0, size.height > 0, size.width != size.height else { return }
+                                let landscape = size.width > size.height
+                                if !landscape && isLandscape {
+                                    playback.selectAspect(.original)
+                                }
+                                isLandscape = landscape
+                            }
+                            .onAppear {
+                                isLandscape = geometry.size.width > geometry.size.height
+                            }
+                    }
+                }
                 .ignoresSafeArea()
 
             // Native UIKit gesture layer for exact VLC touch handling:
@@ -858,8 +874,7 @@ struct PlayerScreen: View {
 
             HStack(spacing: 8) {
                 Button {
-                    isLandscape.toggle()
-                    requestOrientation(landscape: isLandscape)
+                    requestOrientation(landscape: !isLandscape)
                     scheduleControlsAutoHide()
                 } label: {
                     VLCRotateIcon()
