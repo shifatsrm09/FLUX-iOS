@@ -11,24 +11,24 @@ struct SettingsScreen: View {
         List {
             Section("Watching") {
                 NavigationLink { PlaybackSettings() } label: {
-                    row("Playback", "play.fill", .fluxAccent, "\(speed.formatted())× · \(skip)s")
+                    row("Playback", "play", "\(speed.formatted())× · \(skip)s")
                 }
                 NavigationLink { SubtitleSettings() } label: {
-                    row("Subtitles", "captions.bubble.fill", .purple, language.uppercased())
+                    row("Subtitles", "captions.bubble", language.uppercased())
                 }
                 NavigationLink { BrowseSettings() } label: {
-                    row("Browse", "rectangle.grid.2x2.fill", .orange)
+                    row("Browse", "rectangle.grid.2x2")
                 }
             }
             Section("Media") {
                 NavigationLink { ServerSettings() } label: {
-                    row("Media Servers", "server.rack", .teal, server)
+                    row("Media Servers", "server.rack", server)
                 }
                 NavigationLink { StorageSettings(offline: offline) } label: {
-                    row("Downloads & Storage", "arrow.down.circle.fill", .blue, fileSize(offline.storageBytes))
+                    row("Downloads & Storage", "arrow.down.circle", fileSize(offline.storageBytes))
                 }
                 NavigationLink { HistorySettings() } label: {
-                    row("Watch History", "clock.arrow.circlepath", .indigo)
+                    row("Watch History", "clock.arrow.circlepath")
                 }
             }
             Section {
@@ -42,13 +42,13 @@ struct SettingsScreen: View {
         .navigationBarTitleDisplayMode(.large)
     }
 
-    private func row(_ title: String, _ icon: String, _ color: Color, _ value: String = "") -> some View {
+    private func row(_ title: String, _ icon: String, _ value: String = "") -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
-                .background(color, in: RoundedRectangle(cornerRadius: 8))
+                .font(.body.weight(.medium))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 32)
                 .accessibilityHidden(true)
             ViewThatFits(in: .horizontal) {
                 HStack {
