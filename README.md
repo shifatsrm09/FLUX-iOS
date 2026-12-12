@@ -18,17 +18,16 @@
 </p>
 
 <p align="center">
-  <a href="#install" aria-label="Install FLUX on iPhone">
+  <a href="#installation" aria-label="Install FLUX on iPhone">
     <img src="public/install-button.svg" alt="Install FLUX on iPhone" width="265" height="38">
   </a>
 </p>
 
 <p align="center">
   <a href="https://github.com/shifatsrm09/FLUX-ios/releases">All Releases</a>
-  · <a href="#features">Features</a>
   · <a href="#a-look-around">A look around</a>
   · <a href="#teleparty">Teleparty</a>
-  · <a href="#build-from-source">Build from source</a>
+  · <a href="#installation">Installation</a>
 </p>
 
 <br>
@@ -78,78 +77,17 @@ season, and tap an episode. Continue Watching saves your place for the next time
 Each viewer needs a network that can reach the selected BDIX source. Teleparty synchronizes
 playback controls while each device streams the video directly. Local files stay on your phone.
 
-## Features
+## Installation
 
-- **Browse and search** — Switch servers in Search and find titles across differences in spacing, punctuation, and common spelling mistakes.
-- **Continue Watching** — Resume a movie or return to the episode you last played.
-- **Bookmarks** — Long-press a card to save a video, season, or series.
-- **VLC playback** — Seek, change speed, choose an aspect ratio, or lock the controls and screen rotation.
-- **Picture in Picture** — Swipe home during playback to keep watching in a floating window.
-- **Audio and subtitles** — Prefer English tracks, switch tracks during playback, import subtitles from Files, or search OpenSubtitles with an API key.
-- **Offline Library** — Download a video or an entire folder. Track progress by folder, then browse seasons and episodes offline. Select multiple files to share or delete them.
-- **Viewing cache** — Save streams while watching, choose a storage limit, and inspect saved files in Downloads &amp; Storage.
-- **Watch together** — Share play, pause, and seek controls in a Teleparty room.
+You can install `FLUX.ipa` using your preferred IPA sideloading method. The steps below use
+[Sideloadly](https://sideloadly.io/). For a visual walkthrough, [search YouTube for Sideloadly tutorials](https://www.youtube.com/results?search_query=how+to+install+ipa+on+iphone+using+sideloadly+auto+refresh).
 
-## Install
+1. On your iPhone, open **Settings → Privacy & Security → Developer Mode** and turn it on. Restart your iPhone and confirm when prompted.
+2. Download `FLUX.ipa` from [FLUX for iOS Releases](https://github.com/shifatsrm09/FLUX-ios/releases) to your computer.
+3. Connect your iPhone to your computer and open **Sideloadly**. Select your iPhone, drag in `FLUX.ipa`, enter your Apple ID, and enable **Auto Refresh**. Click **Start**.
+4. On your iPhone, open **Settings → General → VPN & Device Management**. Under **Developer App**, select your Apple ID and tap **Trust**. You can now open FLUX.
 
-If you already have a FLUX IPA and a configured [xtool](https://github.com/xtool-org/xtool)
-installation, connect your iPhone over USB, unlock it, and trust the computer. Enable Developer
-Mode on the phone. From the repository root, install the IPA with your Apple developer account.
-
-```bash
-xtool install --usb xtool/FLUX.ipa
-```
-
-Replace `xtool/FLUX.ipa` with your IPA’s path if you saved it elsewhere. If you need to create
-the IPA first, follow [Build from source](#build-from-source).
-
-## Build from source
-
-### Requirements
-
-- Linux or WSL 2 with USB passthrough for device installation
-- Swift 6.4.3 and an xtool release with XCFramework support
-- An Apple Darwin SDK configured from an Xcode archive
-- An iPhone running iOS 16 or later and an Apple account for signing and installation
-
-Follow the [xtool setup guide](https://github.com/xtool-org/xtool/blob/main/Documentation/xtool.docc/Installation-Linux.md)
-to install the toolchain and configure the SDK. The project has been built with xtool
-2.0.0-beta.2 and the SDK from Xcode 27.2.
-
-With Swift and xtool on your PATH, run these commands from the repository root.
-
-```bash
-swift sdk list
-xtool dev build --ipa
-```
-
-The unsigned package is written to `xtool/FLUX.ipa`. To build, sign, and run directly on a
-connected iPhone, use the following commands.
-
-```bash
-xtool devices --usb --no-wait
-xtool dev run --usb
-```
-
-SwiftPM downloads the VLCKit version pinned in [Package.swift](Package.swift). If the download
-is interrupted, the helper can resume it and verify the archive before the next build.
-
-```bash
-bash tools/prepare-vlc.sh
-export FLUX_VLCKIT_PATH="$(cat .tools/vlckit-path)"
-xtool dev build --ipa
-```
-
-### Project shortcuts
-
-The root scripts use the local Swiftly and xtool paths in [tools/env.sh](tools/env.sh).
-If your tools are installed elsewhere, use the direct commands above.
-
-| Command | Action |
-|---------|--------|
-| `./build` | Build the unsigned IPA |
-| `./install` | Install the existing IPA over USB |
-| `./dinstall` | Build, sign, and install on the connected iPhone |
+**Installation video** — Coming soon.
 
 ## Currently Supported Platforms
 
