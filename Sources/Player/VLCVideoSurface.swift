@@ -16,8 +16,8 @@ struct VLCVideoSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {
-        guard playback.videoView.superview === view else { return }
-        playback.videoView.stabilizeInlineLayout()
+        // UIKit lays out on bounds changes. Playback updates must not force
+        // the renderer through intermediate SwiftUI presentation frames.
     }
 
     static func dismantleUIView(_ view: UIView, coordinator: Playback) {

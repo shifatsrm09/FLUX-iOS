@@ -456,7 +456,11 @@ struct PlayerScreen: View {
 
     private func updateAspect(for size: CGSize, initial: Bool = false) {
         guard size.width > 0, size.height > 0, size.width != size.height else { return }
-        let landscape = size.width > size.height
+        // A temporary SwiftUI proposal during PiP restoration must never
+        // toggle VLC between portrait fit and the saved landscape override.
+        let destination = playback.videoView.holdsInlineLayout
+            ? (playback.videoView.window?.bounds.size ?? size) : size
+        let landscape = destination.width > destination.height
         guard initial || landscape != isLandscape else { return }
         isLandscape = landscape
         let saved = VLCAspectOption(rawValue: landscapeAspect) ?? .original

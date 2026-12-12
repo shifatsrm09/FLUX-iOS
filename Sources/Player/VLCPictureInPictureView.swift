@@ -7,41 +7,89 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
     private(set) var contentAspectRatio: CGFloat?
     private(set) var fillsContainer = false
     private(set) var holdsInlineLayout = false
-    private var pendingRestore: DispatchWorkItem?
+    private var restoreLink: CADisplayLink?
+    private var settlement = InlineVideoLayout()
+    private var nativeRatio: CGFloat?
 
     func holdInlineLayout() {
-        pendingRestore?.cancel()
-        pendingRestore = nil
+        cancelRestore()
         holdsInlineLayout = true
     }
 
+    private func cancelRestore() {
+        restoreLink?.invalidate()
+        restoreLink = nil
+        settlement = InlineVideoLayout()
+    }
+
     func restoreInlineLayout() {
-        guard holdsInlineLayout, pendingRestore == nil else { return }
-        // Let the foreground and PiP callbacks finish before measuring the host.
-        let restore = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.pendingRestore = nil
-            self.holdsInlineLayout = false
-            self.stabilizeInlineLayout()
+        guard holdsInlineLayout, restoreLink == nil, window != nil,
+              playback?.pictureInPictureActive == false,
+              UIApplication.shared.applicationState == .active else { return }
+        // Size the inline target immediately if already full screen. Keep the
+        // geometry guard up while AVKit hands the renderer back to VLC.
+        let link = CADisplayLink(target: self, selector: #selector(checkReturn(_:)))
+        restoreLink = link
+        link.add(to: .main, forMode: .common)
+        superview?.setNeedsLayout()
+    }
+
+    @objc private func checkReturn(_ link: CADisplayLink) {
+        guard link === restoreLink else { return }
+        guard let window, let host = superview as? VLCVideoContainer,
+              UIApplication.shared.applicationState == .active,
+              playback?.pictureInPictureActive == false else {
+            cancelRestore()
+            return
         }
-        pendingRestore = restore
-        DispatchQueue.main.async(execute: restore)
+        let size = host.bounds.size
+        guard size.width > 0, size.height > 0 else {
+            cancelRestore() // The next nonzero host layout restarts settlement.
+            return
+        }
+        // Model bounds can be final while the visible host is still scaling.
+        let moving = host.layer.presentation().map {
+            !InlineVideoLayout.matchesWindow($0.bounds.size, window: size) ||
+            !CATransform3DEqualToTransform($0.transform, host.layer.transform)
+        } ?? false
+        let ready = settlement.ready(size, window: window.bounds.size,
+                                     interval: link.targetTimestamp - link.timestamp, moving: moving)
+        if ready {
+            cancelRestore()
+            holdsInlineLayout = false
+        }
+        if ready || InlineVideoLayout.matchesWindow(size, window: window.bounds.size) {
+            stabilizeInlineLayout()
+            // Disabling implicit animations doesn't remove a bounds animation
+            // already running on the returning inline host. Leave AVKit alone.
+            for view in [self as UIView] + subviews {
+                for key in view.layer.animationKeys() ?? [] {
+                    guard let animation = view.layer.animation(forKey: key) as? CAPropertyAnimation,
+                          let path = animation.keyPath,
+                          ["bounds", "position", "transform"].contains(where: { path == $0 || path.hasPrefix($0 + ".") })
+                    else { continue }
+                    view.layer.removeAnimation(forKey: key)
+                }
+            }
+        }
     }
 
     func resetInlineLayout() {
-        pendingRestore?.cancel()
-        pendingRestore = nil
+        cancelRestore()
         holdsInlineLayout = false
+        nativeRatio = nil
         contentAspectRatio = nil
         fillsContainer = false
         stabilizeInlineLayout()
     }
 
     func updateVideoGeometry(size: CGSize, aspectRatio: String?, fillsContainer: Bool) {
-        var ratio: CGFloat?
-        if size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 {
-            ratio = size.width / size.height
+        // PiP output dimensions are not the source video's aspect ratio.
+        if (!holdsInlineLayout || nativeRatio == nil), size.width.isFinite, size.height.isFinite,
+           size.width > 0, size.height > 0 {
+            nativeRatio = size.width / size.height
         }
+        var ratio = nativeRatio
         if let aspectRatio {
             let parts = aspectRatio.split(separator: ":").compactMap { Double($0) }
             if parts.count == 2, parts[0].isFinite, parts[1].isFinite, parts[0] > 0, parts[1] > 0 {
@@ -84,7 +132,9 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { stabilizeInlineLayout() }
+        guard window != nil else { cancelRestore(); return }
+        stabilizeInlineLayout()
+        restoreInlineLayout()
     }
 
     override func layoutSubviews() {
@@ -105,7 +155,7 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
     }
 
     func stabilizeInlineLayout() {
-        guard !holdsInlineLayout, let container = superview as? VLCVideoContainer else { return }
+        guard let container = superview as? VLCVideoContainer else { return }
         UIView.performWithoutAnimation {
             container.setNeedsLayout()
             container.layoutIfNeeded()
@@ -146,24 +196,23 @@ final class VLCVideoContainer: UIView {
     required init?(coder: NSCoder) { fatalError("Use init(videoView:)") }
 
     override func layoutSubviews() {
-        guard !videoView.holdsInlineLayout, bounds.width > 0, bounds.height > 0, videoView.superview === self else {
+        guard bounds.width > 0, bounds.height > 0, videoView.superview === self else {
             super.layoutSubviews()
             return
         }
+        if videoView.holdsInlineLayout { videoView.restoreInlineLayout() }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         UIView.performWithoutAnimation {
             super.layoutSubviews()
-            var videoFrame = bounds
-            if bounds.height > bounds.width, !videoView.fillsContainer,
-               let ratio = videoView.contentAspectRatio, ratio.isFinite, ratio > 0 {
-                // VLC lays subtitles out inside its drawable. In portrait, make
-                // that drawable the fitted video rectangle, not the letterbox.
-                let width = min(bounds.width, bounds.height * ratio)
-                let height = width / ratio
-                videoFrame = CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
-                                    width: width, height: height)
+            if videoView.holdsInlineLayout {
+                // When FLUX is visible behind PiP, prepare the final destination
+                // before closing PiP, including after a phone rotation.
+                guard let window, UIApplication.shared.applicationState == .active,
+                      InlineVideoLayout.matchesWindow(bounds.size, window: window.bounds.size) else { return }
             }
+            let videoFrame = InlineVideoLayout.frame(in: bounds, ratio: videoView.contentAspectRatio,
+                                                    fill: videoView.fillsContainer)
             let localBounds = CGRect(origin: .zero, size: videoFrame.size)
             if videoView.transform != .identity { videoView.transform = .identity }
             if videoView.bounds != localBounds { videoView.bounds = localBounds }

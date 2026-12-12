@@ -74,6 +74,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         controller.stateChangeEventHandler = { [weak self] active in
             DispatchQueue.main.async {
                 guard let self, self.pictureInPictureGeneration == generation else { return }
+                guard self.pictureInPictureActive != active else { return }
                 self.pictureInPictureActive = active
                 if active {
                     self.videoView.holdInlineLayout()
@@ -97,11 +98,12 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             // The mini-player has no full-screen timer to trigger alignment.
             refresh()
         }
-        if phase == .active && !pictureInPictureActive {
-            if videoView.holdsInlineLayout {
-                videoView.restoreInlineLayout()
-            } else {
+        if currentURL != nil {
+            if phase == .inactive, pictureInPictureController != nil {
+                videoView.holdInlineLayout()
+            } else if phase == .active {
                 videoView.stabilizeInlineLayout()
+                videoView.restoreInlineLayout()
             }
         }
         guard phase == .background, currentURL != nil else { return }
