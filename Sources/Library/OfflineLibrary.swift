@@ -12,6 +12,8 @@ struct DownloadRecord: Codable, Identifiable {
     var resumeData: Data?
     var cached: Bool = false
     var preferredFilename: String?
+    // PC file sharing can place a video anywhere under Documents.
+    var relativeToDocuments: Bool?
 }
 
 final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelegate {
@@ -187,8 +189,8 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
         let ext = (old.file.map { URL(fileURLWithPath: $0).pathExtension } ?? old.item.url.pathExtension)
         let filename = trimmed.lowercased().hasSuffix("." + ext.lowercased()) || ext.isEmpty ? trimmed : trimmed + "." + ext
         guard filename.utf8.count <= 240 else { error = "This file name is too long."; return }
-        let destination = directory.appendingPathComponent(filename)
         let previous = localURL(old)
+        let destination = (previous?.deletingLastPathComponent() ?? directory).appendingPathComponent(filename)
         guard !records.contains(where: { $0.id != id && ($0.file?.lowercased() == filename.lowercased() || $0.preferredFilename?.lowercased() == filename.lowercased()) }),
               previous == destination || !files.fileExists(atPath: destination.path) else {
             error = "A file with this name already exists. Choose another name."
@@ -211,7 +213,9 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
         updatedItem.episodes = old.item.episodes
         records[index].item = updatedItem
         records[index].preferredFilename = filename
-        if previous != nil { records[index].file = filename }
+        if let file = old.file {
+            records[index].file = ((file as NSString).deletingLastPathComponent as NSString).appendingPathComponent(filename)
+        }
         if let previous { updateReferences(from: previous, to: destination, title: filename) }
         save()
         refreshItems()
@@ -371,7 +375,8 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     private func localURL(_ record: DownloadRecord) -> URL? {
-        record.file.map { directory.appendingPathComponent($0) }
+        let root = record.relativeToDocuments == true ? URL.documentsDirectory : directory
+        return record.file.map { root.appendingPathComponent($0) }
     }
 
     private func refreshItems() {
@@ -398,16 +403,18 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     }
 
     private func migrateFiles() {
-        guard let enumerator = files.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles) else { return }
-        let known = Set(records.compactMap(\.file))
+        let root = URL.documentsDirectory
+        guard let enumerator = files.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles) else { return }
+        let known = Set(records.compactMap { localURL($0)?.standardizedFileURL.path })
         for case let url as URL in enumerator {
             guard Catalog.videoExtensions.contains(url.pathExtension.lowercased()),
                   (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
-            let relative = String(url.path.dropFirst(directory.path.count + 1))
-            guard !known.contains(relative) else { continue }
+            guard !known.contains(url.standardizedFileURL.path) else { continue }
+            let relative = url.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
             let size = (try? files.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
             records.append(DownloadRecord(id: UUID(), item: MediaItem(title: url.lastPathComponent, url: url),
-                                          status: "Complete", received: size, expected: size, file: relative))
+                                          status: "Complete", received: size, expected: size, file: relative,
+                                          relativeToDocuments: true))
         }
     }
 }

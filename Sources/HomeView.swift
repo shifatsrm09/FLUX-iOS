@@ -12,6 +12,8 @@ struct HomeView: View {
     @AppStorage("activeServer") private var serverName = MediaServer.dhaka.rawValue
     @State private var importing = false
     @State private var libraryQuery = ""
+    @State private var libraryTarget: UUID?
+    @Environment(\.scenePhase) private var libraryPhase
     @State private var stream: MediaItem?
     @State private var openingLink = false
     @State private var address = ""
@@ -279,7 +281,10 @@ struct HomeView: View {
                         }
                         .accessibilityLabel("Open Link")
                         NavigationLink {
-                            DownloadsScreen(offline: offline)
+                            DownloadsScreen(offline: offline) { id in
+                                libraryQuery = ""
+                                libraryTarget = id
+                            }
                         } label: {
                             Image(systemName: "arrow.down.circle")
                                 .frame(width: 36, height: 36)
@@ -316,8 +321,11 @@ struct HomeView: View {
                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 6)
-                ManagedFilesList(offline: offline, query: libraryQuery, play: play)
+                ManagedFilesList(offline: offline, query: libraryQuery, play: play, libraryTarget: $libraryTarget)
                     .onAppear { offline.reloadLibrary() }
+                    .onChange(of: libraryPhase) { phase in
+                        if phase == .active && selectedTab == 2 { offline.reloadLibrary() }
+                    }
                 }
                 .toolbar(.hidden, for: .navigationBar)
             }

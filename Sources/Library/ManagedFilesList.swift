@@ -6,6 +6,8 @@ struct ManagedFilesList: View {
     var completedOnly = true
     var query = ""
     var play: ((MediaItem) -> Void)? = nil
+    @Binding var libraryTarget: UUID?
+    var reveal: ((UUID) -> Void)? = nil
     @State private var selecting = false
     @State private var selected = Set<UUID>()
     @State private var deletion: [UUID] = []
@@ -16,7 +18,7 @@ struct ManagedFilesList: View {
 
     private var visible: [DownloadRecord] {
         let records = offline.records.filter {
-            (!completedOnly || offline.localItem($0.id) != nil) &&
+            (completedOnly ? offline.localItem($0.id) != nil : !$0.item.url.isFileURL) &&
             (query.isEmpty || $0.item.title.localizedCaseInsensitiveContains(query))
         }
         let sorted = sortNewest ? Array(records.reversed()) : records.sorted { $0.item.title.localizedStandardCompare($1.item.title) == .orderedAscending }
@@ -25,7 +27,9 @@ struct ManagedFilesList: View {
         let active = sorted.filter { $0.status == "Downloading" }
         return active + sorted.filter { $0.status != "Downloading" }
     }
-    private var chosen: [DownloadRecord] { offline.records.filter { selected.contains($0.id) } }
+    private var chosen: [DownloadRecord] {
+        offline.records.filter { selected.contains($0.id) && (completedOnly || $0.file == nil) }
+    }
     private var sharedURLs: [URL] { chosen.compactMap { offline.localItem($0.id)?.url } }
 
     var body: some View {
@@ -35,7 +39,7 @@ struct ManagedFilesList: View {
                     Text("\(chosen.count) selected").font(.subheadline)
                     Spacer()
                     Menu("Selection") {
-                        Button("Select all shown") { selected.formUnion(visible.map(\.id)) }
+                        Button("Select all shown") { selected.formUnion(visible.filter { completedOnly || $0.file == nil }.map(\.id)) }
                             .disabled(visible.isEmpty)
                         Button("Clear selection") { selected.removeAll() }.disabled(selected.isEmpty)
                     }
@@ -56,56 +60,88 @@ struct ManagedFilesList: View {
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
 
-            List {
-                if !completedOnly && offline.collecting {
-                    ProgressView("Finding videos in folder")
-                    Button("Stop finding videos") { offline.stopFolderCollection() }
-                }
-                if visible.isEmpty {
-                    Text(query.isEmpty ? "No files yet" : "No matching files").foregroundStyle(.secondary)
-                }
-                ForEach(visible) { record in
-                    HStack(spacing: 12) {
-                        Button {
-                            if selecting || play == nil { selecting = true; toggle(record.id) }
-                            else if let item = offline.localItem(record.id) { play?(item) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: selecting ? (selected.contains(record.id) ? "checkmark.circle.fill" : "circle") : (record.file == nil ? "arrow.down.circle" : "film"))
-                                    .font(.title3)
-                                    .frame(width: 28)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(record.item.title).foregroundStyle(.primary).lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                    Text("\(record.status) · \(ByteCountFormatter.string(fromByteCount: record.received, countStyle: .file))")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    if record.status == "Downloading" {
-                                        if record.expected > 0 {
-                                            ProgressView(value: min(Double(record.received), Double(record.expected)), total: Double(record.expected))
-                                        } else { ProgressView() }
-                                    }
+            ScrollViewReader { proxy in
+                List {
+                    if !completedOnly && offline.collecting {
+                        ProgressView("Finding videos in folder")
+                        Button("Stop finding videos") { offline.stopFolderCollection() }
+                    }
+                    if visible.isEmpty {
+                        Text(query.isEmpty ? (completedOnly ? "No files yet" : "No downloads yet") : "No matching files").foregroundStyle(.secondary)
+                    }
+                    ForEach(visible) { record in
+                        HStack(spacing: 12) {
+                            Button {
+                                if !completedOnly && record.file != nil {
+                                    if !selecting, offline.localItem(record.id) != nil { reveal?(record.id) }
                                 }
-                                Spacer(minLength: 0)
+                                else if selecting || play == nil { selecting = true; toggle(record.id) }
+                                else if let item = offline.localItem(record.id) { play?(item) }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: selecting && (completedOnly || record.file == nil) ? (selected.contains(record.id) ? "checkmark.circle.fill" : "circle") : (record.file == nil ? "arrow.down.circle" : "film"))
+                                        .font(.title3)
+                                        .frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(record.item.title).foregroundStyle(.primary).lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        Text("\(record.status) · \(ByteCountFormatter.string(fromByteCount: record.received, countStyle: .file))")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                        if record.status == "Downloading" {
+                                            if record.expected > 0 {
+                                                ProgressView(value: min(Double(record.received), Double(record.expected)), total: Double(record.expected))
+                                            } else { ProgressView() }
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(minHeight: 52)
+                                .contentShape(Rectangle())
                             }
-                            .frame(minHeight: 52)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            if !selecting {
+                                if let reveal {
+                                    Button { reveal(record.id) } label: {
+                                        Image(systemName: "doc.text.magnifyingglass")
+                                            .frame(width: 44, height: 44)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .disabled(offline.localItem(record.id) == nil)
+                                    .accessibilityLabel("Show in Library")
+                                    .accessibilityValue(record.item.title)
+                                }
+                                if completedOnly || record.file == nil {
+                                    Menu { actions(record) } label: {
+                                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                                    }
+                                    .accessibilityLabel("Actions for \(record.item.title)")
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
-                        if !selecting {
-                            Menu { actions(record) } label: {
-                                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                        .contextMenu { actions(record) }
+                        .id(record.id)
+                        .listRowBackground(record.id == libraryTarget ? Color.fluxAccent.opacity(0.32) : Color.clear)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if completedOnly || record.file == nil {
+                                Button("Delete", role: .destructive) { askDelete([record.id]) }
+                                Button("Rename") { beginRename(record) }
                             }
-                            .accessibilityLabel("Actions for \(record.item.title)")
                         }
                     }
-                    .contextMenu { actions(record) }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button("Delete", role: .destructive) { askDelete([record.id]) }
-                        Button("Rename") { beginRename(record) }
-                    }
+                }
+                .listStyle(.plain)
+                .task(id: libraryTarget) {
+                    guard let id = libraryTarget, completedOnly else { return }
+                    selecting = false
+                    selected.removeAll()
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(id, anchor: .center)
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled, libraryTarget == id else { return }
+                    withAnimation { libraryTarget = nil }
                 }
             }
-            .listStyle(.plain)
 
             if selecting {
                 HStack {
@@ -120,12 +156,16 @@ struct ManagedFilesList: View {
                         }
                         .disabled(chosen.isEmpty)
                     }
-                    Button("Rename") { if let record = chosen.first { beginRename(record) } }
-                        .disabled(chosen.count != 1)
+                    if completedOnly {
+                        Button("Rename") { if let record = chosen.first { beginRename(record) } }
+                            .disabled(chosen.count != 1)
+                    }
                     Spacer()
-                    ShareLink(items: sharedURLs) { Image(systemName: "square.and.arrow.up") }
-                        .disabled(sharedURLs.isEmpty)
-                        .accessibilityLabel("Share selected files")
+                    if completedOnly {
+                        ShareLink(items: sharedURLs) { Image(systemName: "square.and.arrow.up") }
+                            .disabled(sharedURLs.isEmpty)
+                            .accessibilityLabel("Share selected files")
+                    }
                     Button("Delete", role: .destructive) { askDelete(chosen.map(\.id)) }
                         .disabled(chosen.isEmpty)
                 }
@@ -168,16 +208,21 @@ struct ManagedFilesList: View {
     private func beginRename(_ record: DownloadRecord) { name = record.item.title; renaming = record }
 
     @ViewBuilder private func actions(_ record: DownloadRecord) -> some View {
-        if let item = offline.localItem(record.id) {
-            if let play { Button("Play") { play(item) } }
-            ShareLink(item: item.url) { Label("Share file", systemImage: "square.and.arrow.up") }
-        } else if record.status == "Downloading" || record.status == "Queued" {
-            Button("Pause download") { offline.pause(record.id) }
-        } else if ["Paused", "Failed", "Queued"].contains(record.status) {
-            Button(record.resumeData == nil ? "Restart download" : "Resume download") { offline.resume(record.id) }
+        if let reveal, record.file != nil {
+            Button("Show in Library") { reveal(record.id) }
+                .disabled(offline.localItem(record.id) == nil)
+        } else {
+            if let item = offline.localItem(record.id) {
+                if let play { Button("Play") { play(item) } }
+                ShareLink(item: item.url) { Label("Share file", systemImage: "square.and.arrow.up") }
+            } else if record.status == "Downloading" || record.status == "Queued" {
+                Button("Pause download") { offline.pause(record.id) }
+            } else if ["Paused", "Failed", "Queued"].contains(record.status) {
+                Button(record.resumeData == nil ? "Restart download" : "Resume download") { offline.resume(record.id) }
+            }
+            Button("Rename") { beginRename(record) }
+            Button("Select") { selecting = true; selected.insert(record.id) }
+            Button("Delete permanently", role: .destructive) { askDelete([record.id]) }
         }
-        Button("Rename") { beginRename(record) }
-        Button("Select") { selecting = true; selected.insert(record.id) }
-        Button("Delete permanently", role: .destructive) { askDelete([record.id]) }
     }
 }

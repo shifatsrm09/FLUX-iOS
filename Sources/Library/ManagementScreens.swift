@@ -2,10 +2,15 @@ import SwiftUI
 
 struct DownloadsScreen: View {
     @ObservedObject var offline: OfflineLibrary
+    let showInLibrary: (UUID) -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
     var body: some View {
-        ManagedFilesList(offline: offline, completedOnly: false, query: query)
+        ManagedFilesList(offline: offline, completedOnly: false, query: query, libraryTarget: .constant(nil), reveal: { id in
+            showInLibrary(id)
+            dismiss()
+        })
             .navigationTitle("Downloads")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
