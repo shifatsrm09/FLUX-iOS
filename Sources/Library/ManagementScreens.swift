@@ -144,59 +144,58 @@ struct SearchResultsView: View {
             } else if page.items.isEmpty {
                 Text("No matching titles")
             }
-            if request.server == .dhaka {
-                DhakaSearchCards(items: page.items, play: play, actions: actions, openFolder: openFolder)
-            } else {
-                ForEach(page.items) { item in
-                    MediaRow(item: item, play: play, actions: actions, openFolder: openFolder, showPoster: true)
-                }
-            }
+            CatalogCards(items: page.items, play: play, actions: actions, openFolder: openFolder)
         } else {
             ProgressView("Searching " + request.server.rawValue)
         }
     }
 }
 
-private struct DhakaSearchCards: View {
+struct CatalogCards: View {
     let items: [MediaItem]
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
-    let openFolder: (MediaItem) -> Void
-    private var folders: [MediaItem] { items.filter { $0.kind != .video } }
-    private var videos: [MediaItem] { items.filter { $0.kind == .video } }
+    let openFolder: ((MediaItem) -> Void)?
 
     var body: some View {
-        Group {
+        let folders = items.filter { $0.kind != .video }
+        let videos = items.filter { $0.kind == .video }
         if !folders.isEmpty {
             Section {
-                cardRows(folders, folder: true)
+                cardRows(folders)
             } header: { Label("Folders & Series", systemImage: "folder") }
         }
         if !videos.isEmpty {
             Section {
-                cardRows(videos, folder: false)
+                cardRows(videos)
             } header: { Label("Movies & Episodes", systemImage: "play.rectangle") }
-        }
         }
     }
 
-    private func cardRows(_ entries: [MediaItem], folder: Bool) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 2), spacing: 14) {
+    private func cardRows(_ entries: [MediaItem]) -> some View {
+        LazyVGrid(columns: PosterGrid.columns, spacing: 14) {
             ForEach(entries) { item in
-                Button {
-                    if folder { openFolder(item) } else { play(item) }
-                } label: {
-                    SearchCard(item: item, folder: folder)
-                        .contentShape(.interaction, Rectangle())
-                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10))
+                let folder = item.kind != .video
+                Group {
+                    if !folder {
+                        Button { play(item) } label: { PosterCard(item: item, flexible: true) }
+                    } else if let openFolder {
+                        Button { openFolder(item) } label: { PosterCard(item: item, flexible: true) }
+                    } else {
+                        NavigationLink {
+                            CatalogFolder(item: item, play: play, actions: actions)
+                        } label: { PosterCard(item: item, flexible: true) }
+                    }
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)
+                .contentShape(.interaction, Rectangle())
+                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10))
                 .contextMenu {
                     actions(item)
                 } preview: {
-                    SearchCard(item: item, folder: folder)
-                        .frame(width: 220)
+                    PosterCard(item: item, flexible: true)
+                        .frame(width: 200)
                         .padding(12)
                         .background(Color(white: 0.08))
                         .clipShape(RoundedRectangle(cornerRadius: 10))

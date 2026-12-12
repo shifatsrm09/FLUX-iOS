@@ -1,53 +1,28 @@
 import SwiftUI
 
-struct MediaRow: View {
+struct CategoryRow: View {
     let item: MediaItem
-    let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
-    var openFolder: ((MediaItem) -> Void)? = nil
-    var showPoster = false
+    let openFolder: (MediaItem) -> Void
 
     var body: some View {
-        Group {
-            if item.kind == .video {
-                Button { play(item) } label: { label }
-            } else if let openFolder {
-                Button { openFolder(item) } label: {
-                    HStack {
-                        label
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+        Button { openFolder(item) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "folder").foregroundStyle(Color.fluxAccent)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title)
+                    if let detail = item.detail, detail != item.title {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-            } else {
-                NavigationLink {
-                    CatalogFolder(item: item, play: play, actions: actions)
-                } label: { label }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .foregroundStyle(.primary)
         .contextMenu { actions(item) }
-    }
-
-    private var label: some View {
-        HStack(spacing: 12) {
-            if showPoster {
-                PosterArtwork(item: item)
-                    .frame(width: 62, height: 93)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Image(systemName: item.kind == .video ? "play.rectangle" : "folder")
-                    .foregroundStyle(Color.fluxAccent)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.title)
-                if let detail = item.detail, detail != item.title {
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-        }
     }
 }
 
@@ -70,24 +45,19 @@ struct CatalogFolder: View {
                 }
                 .padding()
             } else if let items {
-                List {
-                    let matches = query.isEmpty ? items : items.filter { $0.title.localizedCaseInsensitiveContains(query) }
-                    if matches.isEmpty {
-                        Text(query.isEmpty ? "No videos or folders found" : "No matching videos or folders")
-                            .foregroundStyle(.secondary)
+                let matches = query.isEmpty ? items : items.filter { $0.title.localizedCaseInsensitiveContains(query) }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if matches.isEmpty {
+                            Text(query.isEmpty ? "No videos or folders found" : "No matching videos or folders")
+                                .foregroundStyle(.secondary)
+                        }
+                        CatalogCards(items: matches, play: { selected in
+                            playVideo(selected, among: items)
+                        }, actions: actions, openFolder: openFolder)
                     }
-                    ForEach(matches) { row in
-                        MediaRow(item: row, play: { selected in
-                            var selected = selected
-                            if item.kind == .icc || item.kind == .circlePost {
-                                selected.posterTitle = item.title
-                            }
-                            selected.episodes = items.filter { $0.kind == .video }.map {
-                                MediaItem.EpisodeReference(title: $0.title, url: $0.url, season: $0.detail)
-                            }
-                            play(selected)
-                        }, actions: actions, openFolder: openFolder, showPoster: true)
-                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                 }
                 .searchable(text: $query, prompt: "Filter this listing")
                 .refreshable { await load() }
@@ -98,6 +68,18 @@ struct CatalogFolder: View {
         .navigationTitle(item.title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: item.url) { if items == nil { await load() } }
+    }
+
+    private func playVideo(_ video: MediaItem, among items: [MediaItem]) {
+        var selected = video
+        if item.kind == .icc || item.kind == .circlePost {
+            selected.posterTitle = item.title
+        }
+        // Filtering the grid must not shorten the episode queue.
+        selected.episodes = items.filter { $0.kind == .video }.map {
+            MediaItem.EpisodeReference(title: $0.title, url: $0.url, season: $0.detail)
+        }
+        play(selected)
     }
 
     private func load() async {

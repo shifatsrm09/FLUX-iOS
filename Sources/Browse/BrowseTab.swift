@@ -316,7 +316,7 @@ struct BrowseTab: View {
         Section(title) {
             ForEach(categories) { category in
                 let item = MediaItem(title: category.name, url: category.url, kind: kind, detail: category.group)
-                MediaRow(item: item, play: play, actions: actions, openFolder: openBrowseFolder)
+                CategoryRow(item: item, actions: actions, openFolder: openBrowseFolder)
             }
         }
     }
@@ -341,7 +341,7 @@ enum PosterGrid {
     static let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
 }
 
-private struct PosterCard: View {
+struct PosterCard: View {
     let item: MediaItem
     var flexible = false
 
