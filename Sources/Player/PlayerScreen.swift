@@ -1275,14 +1275,17 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
     var currentURL: URL? { url }
     private var applyingParty = false
-    private var milliseconds: Double { Double(player.time.intValue) }
+    // VLC can keep reporting advancing timestamps after a remote pause.
+    private var partyPausedTime: Double?
+    private var milliseconds: Double { partyPausedTime ?? Double(player.time.intValue) }
+    private var isRunning: Bool { partyPausedTime == nil && player.isPlaying }
     private var totalMilliseconds: Double {
         durationMilliseconds
     }
     func attachParty() {
         TelepartySession.shared.snapshot = { [weak self] in
             guard let self else { return (0, 0, false) }
-            return (self.milliseconds, self.totalMilliseconds, self.player.isPlaying)
+            return (self.milliseconds, self.totalMilliseconds, self.isRunning)
         }
         TelepartySession.shared.applyPlayback = { [weak self] time, playing in
             guard let self, self.player.isSeekable else { return }
@@ -1290,14 +1293,22 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             self.pendingPosition = 0
             self.seekTarget = nil
             self.seekIssuedAt = nil
-            self.player.time = VLCTime(int: Int32(min(Double(Int32.max), max(0, time))))
-            if playing { self.player.play() } else { self.player.pause() }
+            let target = min(Double(Int32.max), max(0, time))
+            self.partyPausedTime = playing ? nil : target
+            if !playing {
+                self.player.pause()
+                self.playing = false
+                self.updatePausedProgress()
+                self.updateTimeLabels()
+            }
+            self.player.time = VLCTime(int: Int32(target))
+            if playing { self.player.play() }
             self.applyingParty = false
         }
     }
     private func partyControl(_ name: String, time: Double? = nil, playing: Bool? = nil) {
         guard !applyingParty else { return }
-        TelepartySession.shared.localControl(name, position: time ?? milliseconds, playing: playing ?? player.isPlaying)
+        TelepartySession.shared.localControl(name, position: time ?? milliseconds, playing: playing ?? isRunning)
     }
     let player = VLCMediaPlayer()
     @Published private(set) var loading = true
@@ -1328,6 +1339,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         resetPictureInPicture()
         videoView.updateVideoGeometry(size: .zero, aspectRatio: nil, fillsContainer: false)
         self.url = url
+        partyPausedTime = nil
         finished = false
         selectedDialogue = false
         player.delegate = self
@@ -1365,13 +1377,15 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     func toggle() {
-        if player.isPlaying {
+        if isRunning {
             pause()
         } else if player.state == .stopped, let url {
             start(url)
         } else {
+            let resumeTime = milliseconds
+            partyPausedTime = nil
             player.play()
-            partyControl("play", playing: true)
+            partyControl("play", time: resumeTime, playing: true)
         }
     }
 
@@ -1381,7 +1395,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             seek((milliseconds + seconds * 1000) / durationMilliseconds)
             return
         }
-        partyControl("seek", time: max(0, milliseconds + seconds * 1000))
+        let target = max(0, milliseconds + seconds * 1000)
+        partyControl("seek", time: target)
+        if partyPausedTime != nil { partyPausedTime = target }
         if seconds > 0 { player.jumpForward(seconds) }
         else { player.jumpBackward(-seconds) }
     }
@@ -1391,6 +1407,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         let target = min(max(value, 0), 1)
         pendingPosition = 0
         partyControl("seek", time: totalMilliseconds * target)
+        if partyPausedTime != nil && totalMilliseconds > 0 {
+            partyPausedTime = totalMilliseconds * target
+        }
         issueSeek(target)
     }
 
@@ -1401,6 +1420,12 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         lastPosition = target
         updateTimeLabels()
         player.position = target
+    }
+
+    private func updatePausedProgress() {
+        guard let time = partyPausedTime, durationMilliseconds > 0 else { return }
+        position = min(time / durationMilliseconds, 1)
+        lastPosition = position
     }
 
     private func updateTimeLabels(initial: Bool = false) {
@@ -1439,20 +1464,22 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             }
             if let target = seekTarget, let issued = seekIssuedAt {
                 let tolerance = durationMilliseconds > 0 ? min(0.005, 1500 / durationMilliseconds) : 0.002
-                let timeArrived = durationMilliseconds <= 0 || abs(milliseconds - target * durationMilliseconds) <= 1500
+                let timeArrived = durationMilliseconds <= 0 || abs(Double(player.time.intValue) - target * durationMilliseconds) <= 1500
                 let arrived = timeArrived && player.position.isFinite && abs(player.position - target) <= tolerance
                 if arrived || Date().timeIntervalSince(issued) > 8 {
                     seekTarget = nil
                     seekIssuedAt = nil
                 }
             }
-            if pendingPosition == 0 && seekTarget == nil && (state == .playing || state == .paused) && player.isSeekable && player.position.isFinite {
+            if partyPausedTime != nil {
+                updatePausedProgress()
+            } else if pendingPosition == 0 && seekTarget == nil && (state == .playing || state == .paused) && player.isSeekable && player.position.isFinite {
                 position = min(max(player.position, 0), 1)
                 lastPosition = position
             }
             if state == .stopped && lastPosition >= 0.97 { finished = true; lastPosition = 0 }
         }
-        playing = player.isPlaying
+        playing = isRunning
         seekable = player.isSeekable
         updateTimeLabels()
         if seekTarget == nil { finishPictureInPictureSeek() }
@@ -1558,7 +1585,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 extension Playback: VLCPictureInPictureMediaControlling {
     func play() {
         guard currentURL != nil else { return }
-        if !player.isPlaying { toggle() }
+        if !isRunning { toggle() }
     }
 
     func seek(by offset: Int64, completion: (() -> Void)!) {
@@ -1574,7 +1601,7 @@ extension Playback: VLCPictureInPictureMediaControlling {
     func mediaLength() -> Int64 { Int64(max(0, durationMilliseconds)) }
     func mediaTime() -> Int64 { Int64(max(0, milliseconds)) }
     func isMediaSeekable() -> Bool { player.isSeekable }
-    func isMediaPlaying() -> Bool { player.isPlaying }
+    func isMediaPlaying() -> Bool { isRunning }
 }
 
 private struct VLCVideoSurface: UIViewRepresentable {
