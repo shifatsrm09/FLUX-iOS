@@ -29,7 +29,11 @@ struct HomeView: View {
     private var server: MediaServer { MediaServer(rawValue: serverName) ?? .dhaka }
     private var bookmarks: [MediaItem] { decode(bookmarkData) }
     private var recent: [MediaItem] { decode(recentData) }
-    private var continueWatching: [MediaItem] { recent.filter { $0.kind == .video } }
+    private var continueWatching: [MediaItem] {
+        recent.filter { item in
+            item.kind == .video && (!item.url.isFileURL || offline.items.contains { $0.url == item.url })
+        }
+    }
 
     var body: some View {
         TabView(selection: Binding(
@@ -128,106 +132,100 @@ struct HomeView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
-                    List {
-                    if showSearch {
-                    SearchServerPicker(serverName: $serverName) { dismissSearchKeyboard() }
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                    }
-                    if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        if !continueWatching.isEmpty {
-                            Section {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    LazyHStack(alignment: .top, spacing: 12) {
-                                        ForEach(continueWatching) { item in
-                                            Button { play(item) } label: {
-                                                PosterCard(item: item)
-                                            }
-                                            .buttonStyle(.plain)
-                                            .contextMenu { actions(item) }
-                                        }
-                                    }
+                    // A List cell lifts all its children together during a context menu.
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            if showSearch {
+                                SearchServerPicker(serverName: $serverName) { dismissSearchKeyboard() }
                                     .padding(.horizontal, 16)
-                                    .padding(.vertical, 6)
-                                }
-                                .listRowInsets(EdgeInsets())
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                            } header: {
-                                Text("Continue Watching")
-                                    .font(.headline.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .textCase(nil)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 16)
-                                    .padding(.top, 8)
-                                    .padding(.bottom, 2)
                             }
-                            .listRowInsets(EdgeInsets())
-                        }
-                        let picks = Catalog.picks(for: server)
-                        if !picks.isEmpty {
-                            let visiblePicks = showAllTopPicks ? picks : Array(picks.prefix(6))
-                            let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
-                            Section {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    LazyVGrid(columns: columns, spacing: 14) {
-                                        ForEach(visiblePicks) { item in
-                                            Group {
-                                                if item.kind == .video {
-                                                    Button { play(item) } label: { PosterCard(item: item, flexible: true) }
-                                                } else {
-                                                    NavigationLink { CatalogFolder(item: item, play: play, actions: actions) } label: { PosterCard(item: item, flexible: true) }
+                            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                if !continueWatching.isEmpty {
+                                    Section {
+                                        ScrollView(.horizontal, showsIndicators: false) {
+                                            LazyHStack(alignment: .top, spacing: 12) {
+                                                ForEach(continueWatching) { item in
+                                                    Button { play(item) } label: {
+                                                        PosterCard(item: item)
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                    .posterMenu(item: item, actions: actions)
                                                 }
                                             }
-                                            .buttonStyle(.plain)
-                                            .contextMenu { actions(item) }
-                                        }
-                                    }
-
-                                    if picks.count > 6 {
-                                        Button {
-                                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                                showAllTopPicks.toggle()
-                                            }
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Text(showAllTopPicks ? "Show Less" : "Show More")
-                                                Image(systemName: showAllTopPicks ? "chevron.up" : "chevron.down")
-                                            }
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(Color.fluxAccent)
-                                            .padding(.horizontal, 12)
+                                            .padding(.horizontal, 16)
                                             .padding(.vertical, 6)
-                                            .background(Color.fluxAccent.opacity(0.14), in: Capsule())
                                         }
-                                        .buttonStyle(.plain)
+                                    } header: {
+                                        Text("Continue Watching")
+                                            .font(.headline.weight(.bold))
+                                            .foregroundStyle(.white)
+                                            .textCase(nil)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.horizontal, 16)
+                                            .padding(.top, 8)
+                                            .padding(.bottom, 2)
                                     }
                                 }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 6)
-                                .listRowInsets(EdgeInsets())
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                            } header: {
-                                Text("Top Picks")
-                                    .font(.headline.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .textCase(nil)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                let picks = Catalog.picks(for: server)
+                                if !picks.isEmpty {
+                                    let visiblePicks = showAllTopPicks ? picks : Array(picks.prefix(6))
+                                    let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
+                                    Section {
+                                        VStack(alignment: .leading, spacing: 10) {
+                                            LazyVGrid(columns: columns, spacing: 14) {
+                                                ForEach(visiblePicks) { item in
+                                                    Button {
+                                                        if item.kind == .video { play(item) }
+                                                        else { openBrowseFolder(item) }
+                                                    } label: {
+                                                        PosterCard(item: item, flexible: true)
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                    .posterMenu(item: item, actions: actions)
+                                                }
+                                            }
+
+                                            if picks.count > 6 {
+                                                Button {
+                                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                                        showAllTopPicks.toggle()
+                                                    }
+                                                } label: {
+                                                    HStack(spacing: 4) {
+                                                        Text(showAllTopPicks ? "Show Less" : "Show More")
+                                                        Image(systemName: showAllTopPicks ? "chevron.up" : "chevron.down")
+                                                    }
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(Color.fluxAccent)
+                                                    .padding(.horizontal, 12)
+                                                    .padding(.vertical, 6)
+                                                    .background(Color.fluxAccent.opacity(0.14), in: Capsule())
+                                                }
+                                                .buttonStyle(.plain)
+                                            }
+                                        }
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 6)
+                                    } header: {
+                                        Text("Top Picks")
+                                            .font(.headline.weight(.bold))
+                                            .foregroundStyle(.white)
+                                            .textCase(nil)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.horizontal, 16)
+                                            .padding(.top, 8)
+                                            .padding(.bottom, 2)
+                                    }
+                                }
+                                categories(server.rawValue, server.categories, kind: server.kind)
                                     .padding(.horizontal, 16)
-                                    .padding(.top, 8)
-                                    .padding(.bottom, 2)
+                            } else {
+                                SearchResultsView(query: query, server: server, store: searchStore, play: play, actions: actions, openFolder: openBrowseFolder)
+                                    .padding(.horizontal, 16)
                             }
-                            .listRowInsets(EdgeInsets())
+                            }
+                        .padding(.bottom, 16)
                         }
-                        categories(server.rawValue, server.categories, kind: server.kind)
-                    } else {
-                        SearchResultsView(query: query, server: server, store: searchStore, play: play, actions: actions, openFolder: openBrowseFolder)
-                    }
-                    }
-                    .listStyle(.plain)
                     .refreshable {
                         await MainActor.run { revealSearch() }
                     }
@@ -499,7 +497,7 @@ struct HomeView: View {
             } label: {
                 Label(saved ? "Remove Bookmark" : "Bookmark", systemImage: saved ? "bookmark.slash" : "bookmark")
             }
-            if item.kind == .video && item.url.pathExtension.lowercased() != "m3u8" {
+            if item.kind == .video && !item.url.isFileURL && item.url.pathExtension.lowercased() != "m3u8" {
                 Button {
                     offline.download(item)
                 } label: {
@@ -525,14 +523,12 @@ struct HomeView: View {
     }
 
     private func play(_ item: MediaItem) {
-        if !item.url.isFileURL {
-            let updated = [item] + recent.filter { $0.id != item.id }
-            recentData = encode(Array(updated.prefix(30)))
-        }
-        let resolved = party.active ? item : offline.cachedItem(item)
+        let updated = [item] + continueWatching.filter { $0.id != item.id }
+        recentData = encode(Array(updated.prefix(30)))
+        let resolved = party.active || item.url.isFileURL ? item : offline.cachedItem(item)
         miniPlayerItem = resolved
         stream = resolved
-        if UserDefaults.standard.bool(forKey: "viewingCache") { offline.download(item, cached: true) }
+        if !item.url.isFileURL && UserDefaults.standard.bool(forKey: "viewingCache") { offline.download(item, cached: true) }
     }
 
     private func decode(_ data: Data) -> [MediaItem] {
@@ -578,6 +574,21 @@ private struct SearchServerPicker: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Media server")
         .accessibilityValue(serverName)
+    }
+}
+
+private extension View {
+    func posterMenu(item: MediaItem, actions: @escaping (MediaItem) -> AnyView) -> some View {
+        contentShape(.interaction, Rectangle())
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10))
+            .contextMenu {
+                actions(item)
+            } preview: {
+                PosterCard(item: item, flexible: true)
+                    .frame(width: 200)
+                    .padding(12)
+                    .background(Color(white: 0.08))
+            }
     }
 }
 

@@ -116,9 +116,18 @@ struct SearchScreen: View {
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
     @StateObject private var store = SearchStore()
+    @State private var selectedFolder: MediaItem?
     var body: some View {
-        List {
-            SearchResultsView(query: query, server: server, store: store, play: play, actions: actions)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                SearchResultsView(query: query, server: server, store: store, play: play, actions: actions,
+                                  openFolder: { selectedFolder = $0 })
+            }.padding(.horizontal, 16)
+        }
+        .navigationDestination(isPresented: Binding(get: { selectedFolder != nil }, set: { if !$0 { selectedFolder = nil } })) {
+            if let selectedFolder {
+                CatalogFolder(item: selectedFolder, play: play, actions: actions)
+            }
         }
         .navigationTitle(query)
         .navigationBarTitleDisplayMode(.inline)
@@ -164,7 +173,7 @@ struct SearchResultsView: View {
     @ObservedObject var store: SearchStore
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
-    var openFolder: ((MediaItem) -> Void)? = nil
+    let openFolder: (MediaItem) -> Void
     var body: some View {
         Group {
             if store.loading { ProgressView("Searching " + server.rawValue) }
@@ -174,7 +183,7 @@ struct SearchResultsView: View {
             }
             if !store.loading && store.items.isEmpty && store.message == nil { Text("No matching titles") }
             if server == .dhaka {
-                DhakaSearchCards(items: store.items, play: play, actions: actions)
+                DhakaSearchCards(items: store.items, play: play, actions: actions, openFolder: openFolder)
             } else {
                 ForEach(store.items) { item in
                     MediaRow(item: item, play: play, actions: actions, openFolder: openFolder, showPoster: true)
@@ -188,10 +197,10 @@ struct SearchResultsView: View {
 }
 
 private struct DhakaSearchCards: View {
-    @State private var selectedFolder: MediaItem?
     let items: [MediaItem]
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
+    let openFolder: (MediaItem) -> Void
     private var folders: [MediaItem] { items.filter { $0.kind != .video } }
     private var videos: [MediaItem] { items.filter { $0.kind == .video } }
 
@@ -208,46 +217,30 @@ private struct DhakaSearchCards: View {
             } header: { Label("Movies & Episodes", systemImage: "play.rectangle") }
         }
         }
-        .navigationDestination(isPresented: Binding(get: { selectedFolder != nil }, set: { if !$0 { selectedFolder = nil } })) {
-            if let selectedFolder {
-                CatalogFolder(item: selectedFolder, play: play, actions: actions).id(selectedFolder.url)
-            }
-        }
     }
 
     private func cardRows(_ entries: [MediaItem], folder: Bool) -> some View {
-        // Let List measure and recycle individual rows, rather than one enormous
-        // self-sizing cell containing a lazy grid.
-        ForEach(Array(stride(from: 0, to: entries.count, by: 2)), id: \.self) { index in
-            HStack(alignment: .top, spacing: 14) {
-                ForEach(entries[index..<min(index + 2, entries.count)]) { item in
-                    Button {
-                        if folder { selectedFolder = item } else { play(item) }
-                    } label: {
-                        SearchCard(item: item, folder: folder)
-                            .contentShape(.interaction, Rectangle())
-                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10))
-                    }
-                    .buttonStyle(.plain)
-                    .frame(maxWidth: .infinity)
-                    // A List cell contains two cards. Supply the held card's preview
-                    // explicitly so UIKit does not lift the entire shared row.
-                    .contextMenu {
-                        actions(item)
-                    } preview: {
-                        SearchCard(item: item, folder: folder)
-                            .frame(width: 220)
-                            .padding(12)
-                            .background(Color(white: 0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 2), spacing: 14) {
+            ForEach(entries) { item in
+                Button {
+                    if folder { openFolder(item) } else { play(item) }
+                } label: {
+                    SearchCard(item: item, folder: folder)
+                        .contentShape(.interaction, Rectangle())
+                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10))
                 }
-                if index + 1 == entries.count {
-                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .contextMenu {
+                    actions(item)
+                } preview: {
+                    SearchCard(item: item, folder: folder)
+                        .frame(width: 220)
+                        .padding(12)
+                        .background(Color(white: 0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
             }
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
         }
     }
 }
