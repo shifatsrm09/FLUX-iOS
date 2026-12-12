@@ -1,0 +1,473 @@
+import SwiftUI
+import Combine
+import UIKit
+import AVFAudio
+import AVKit
+import VLCKit
+
+enum VLCAspectOption: String, CaseIterable, Identifiable {
+    case original = "Original"
+    case bestFit = "Best Fit"
+    case fillScreen = "Fill Screen"
+    case ratio16x9 = "16:9"
+    case ratio4x3 = "4:3"
+    case ratio16x10 = "16:10"
+    case ratio221 = "2.21:1"
+    case ratio235 = "2.35:1"
+    case ratio1x1 = "1:1"
+    case ratio5x4 = "5:4"
+
+    var id: String { rawValue }
+
+    func apply(to player: VLCMediaPlayer) {
+        player.scaleFactor = 0
+        switch self {
+        case .original:
+            player.videoAspectRatio = nil
+            player.videoFitMode = .smaller
+        case .bestFit:
+            player.videoAspectRatio = nil
+            player.videoFitMode = .smaller
+        case .fillScreen:
+            player.videoAspectRatio = nil
+            player.videoFitMode = .larger
+        case .ratio16x9, .ratio4x3, .ratio16x10, .ratio221, .ratio235, .ratio1x1, .ratio5x4:
+            player.videoFitMode = .smaller
+            player.videoAspectRatio = rawValue
+        }
+    }
+}
+
+final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
+    static let shared = Playback()
+    @Published private(set) var aspectOption: VLCAspectOption = .original
+
+    func selectAspect(_ option: VLCAspectOption) {
+        aspectOption = option
+        option.apply(to: player)
+        videoView.updateVideoGeometry(size: player.videoSize, aspectRatio: player.videoAspectRatio,
+                                      fillsContainer: player.videoFitMode == .larger)
+        videoView.stabilizeInlineLayout()
+    }
+
+    // MARK: - Picture in Picture
+
+    // VLC retains its rendering target while the full-screen SwiftUI host is recreated.
+    // Moving this same view avoids replacing an active video output on mini-player resume.
+    lazy var videoView = VLCPictureInPictureView(playback: self)
+    @Published private(set) var pictureInPictureActive = false
+    private var pictureInPictureController: (any VLCPictureInPictureWindowControlling)?
+    private(set) var pictureInPictureGeneration = UUID()
+    private var backgroundPause: DispatchWorkItem?
+    private var pipSeekCompletion: (() -> Void)?
+    private var pipSeekTimeout: DispatchWorkItem?
+
+    var preservesBackgroundVideo: Bool {
+        pictureInPictureActive || (UIApplication.shared.applicationState != .active && pictureInPictureController != nil && player.isPlaying)
+    }
+
+    func preparePictureInPicture(_ controller: any VLCPictureInPictureWindowControlling) {
+        guard currentURL != nil, AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        pictureInPictureController?.stateChangeEventHandler = nil
+        pictureInPictureController = controller
+        let generation = pictureInPictureGeneration
+        controller.stateChangeEventHandler = { [weak self] active in
+            DispatchQueue.main.async {
+                guard let self, self.pictureInPictureGeneration == generation else { return }
+                self.pictureInPictureActive = active
+                if active {
+                    self.videoView.holdInlineLayout()
+                    self.backgroundPause?.cancel()
+                } else {
+                    if UIApplication.shared.applicationState == .active {
+                        self.videoView.restoreInlineLayout()
+                    }
+                    if UIApplication.shared.applicationState == .background { self.pause() }
+                }
+            }
+        }
+        controller.invalidatePlaybackState()
+    }
+
+    func applicationPhaseChanged(_ phase: ScenePhase) {
+        backgroundPause?.cancel()
+        if phase == .active && !pictureInPictureActive {
+            if videoView.holdsInlineLayout {
+                videoView.restoreInlineLayout()
+            } else {
+                videoView.stabilizeInlineLayout()
+            }
+        }
+        guard phase == .background, currentURL != nil else { return }
+        storePosition()
+        // Let iOS complete automatic PiP before applying the non-PiP pause policy.
+        let generation = pictureInPictureGeneration
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.pictureInPictureGeneration == generation,
+                  UIApplication.shared.applicationState == .background, !self.pictureInPictureActive else { return }
+            self.pause()
+        }
+        backgroundPause = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    private func resetPictureInPicture() {
+        videoView.resetInlineLayout()
+        pictureInPictureGeneration = UUID()
+        backgroundPause?.cancel()
+        finishPictureInPictureSeek()
+        pictureInPictureController?.stateChangeEventHandler = nil
+        pictureInPictureController?.stopPictureInPicture()
+        pictureInPictureController = nil
+        pictureInPictureActive = false
+    }
+
+    private func finishPictureInPictureSeek() {
+        pipSeekTimeout?.cancel()
+        let completion = pipSeekCompletion
+        pipSeekCompletion = nil
+        completion?()
+    }
+
+    // MARK: - Teleparty synchronization
+
+    var currentURL: URL? { url }
+    private var applyingParty = false
+    // VLC can keep reporting advancing timestamps after a remote pause.
+    private var partyPausedTime: Double?
+    private var milliseconds: Double { partyPausedTime ?? Double(player.time.intValue) }
+    private var isRunning: Bool { partyPausedTime == nil && player.isPlaying }
+    private var totalMilliseconds: Double {
+        durationMilliseconds
+    }
+    func attachParty() {
+        TelepartySession.shared.snapshot = { [weak self] in
+            guard let self else { return (0, 0, false) }
+            return (self.milliseconds, self.totalMilliseconds, self.isRunning)
+        }
+        TelepartySession.shared.applyPlayback = { [weak self] time, playing in
+            guard let self, self.currentURL != nil, time.isFinite,
+                  !playing || self.player.isSeekable else { return }
+            self.applyingParty = true
+            self.pendingPosition = 0
+            self.seekTarget = nil
+            self.seekIssuedAt = nil
+            let target = min(Double(Int32.max), max(0, time))
+            self.partyPausedTime = playing ? nil : target
+            if !playing {
+                self.player.pause()
+                self.playing = false
+                self.updatePausedProgress()
+                self.updateTimeLabels()
+            }
+            if self.player.isSeekable { self.player.time = VLCTime(int: Int32(target)) }
+            if playing { self.player.play() }
+            self.applyingParty = false
+        }
+    }
+    private func partyControl(_ name: String, time: Double? = nil, playing: Bool? = nil) {
+        guard !applyingParty else { return }
+        TelepartySession.shared.localControl(name, position: time ?? milliseconds, playing: playing ?? isRunning)
+    }
+
+    // MARK: - VLC state and transport controls
+
+    let player = VLCMediaPlayer()
+    @Published private(set) var loading = true
+    @Published private(set) var failed = false
+    @Published private(set) var playing = false
+    @Published private(set) var seekable = false
+    @Published private(set) var position = 0.0
+    @Published private(set) var elapsed = "0:00"
+    @Published private(set) var durationText = "--:--"
+    @Published private(set) var remainingText = "--:--"
+    @Published private(set) var audioTracks: [VLCMediaPlayer.Track] = []
+    @Published private(set) var subtitleTracks: [VLCMediaPlayer.Track] = []
+
+    private(set) var finished = false
+    private var url: URL?
+    private var pendingPosition = 0.0
+    private var seekTarget: Double?
+    private var seekIssuedAt: Date?
+    private var durationMilliseconds = 0.0
+    private var lastPosition = 0.0
+    private var selectedDialogue = false
+    private var bufferProgress = 1.0
+    private var previousIdleTimer: Bool?
+    private var openingSince = Date()
+
+    func start(_ url: URL) {
+        if self.url != nil { storePosition() }
+        resetPictureInPicture()
+        self.url = url
+        partyPausedTime = nil
+        finished = false
+        selectedDialogue = false
+        player.delegate = self
+        if previousIdleTimer == nil { previousIdleTimer = UIApplication.shared.isIdleTimerDisabled }
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        pendingPosition = TelepartySession.shared.active ? 0 : savedPosition(for: url)
+        seekTarget = nil
+        seekIssuedAt = nil
+        durationMilliseconds = (UserDefaults.standard.dictionary(forKey: "playbackDurations") as? [String: Double])?[url.absoluteString] ?? 0
+        if !durationMilliseconds.isFinite || durationMilliseconds < 0 { durationMilliseconds = 0 }
+        lastPosition = pendingPosition
+        position = pendingPosition
+        bufferProgress = 1
+        openingSince = Date()
+        elapsed = "0:00"
+        durationText = "--:--"
+        remainingText = "--:--"
+        playing = false
+        seekable = false
+        updateTimeLabels(initial: true)
+        failed = false
+        loading = true
+        player.media = VLCMedia(url: url)
+        aspectOption.apply(to: player)
+        player.play()
+        TelepartySession.shared.opened(MediaItem(title: url.lastPathComponent, url: url))
+    }
+
+    func pause() {
+        partyControl("pause", playing: false)
+        player.pause()
+        UIApplication.shared.isIdleTimerDisabled = previousIdleTimer ?? false
+        storePosition()
+    }
+
+    func toggle() {
+        if isRunning {
+            pause()
+        } else if player.state == .stopped, let url {
+            start(url)
+        } else {
+            let resumeTime = milliseconds
+            partyPausedTime = nil
+            player.play()
+            partyControl("play", time: resumeTime, playing: true)
+        }
+    }
+
+    func jump(_ seconds: Double) {
+        guard player.isSeekable else { return }
+        if durationMilliseconds > 0 {
+            seek((milliseconds + seconds * 1000) / durationMilliseconds)
+            return
+        }
+        let target = max(0, milliseconds + seconds * 1000)
+        partyControl("seek", time: target)
+        if partyPausedTime != nil { partyPausedTime = target }
+        if seconds > 0 { player.jumpForward(seconds) }
+        else { player.jumpBackward(-seconds) }
+    }
+
+    func seek(_ value: Double) {
+        guard player.isSeekable, value.isFinite else { return }
+        let target = min(max(value, 0), 1)
+        pendingPosition = 0
+        partyControl("seek", time: totalMilliseconds * target)
+        if partyPausedTime != nil && totalMilliseconds > 0 {
+            partyPausedTime = totalMilliseconds * target
+        }
+        issueSeek(target)
+    }
+
+    private func issueSeek(_ target: Double) {
+        seekTarget = target
+        seekIssuedAt = Date()
+        position = target
+        lastPosition = target
+        updateTimeLabels()
+        player.position = target
+    }
+
+    private func updatePausedProgress() {
+        guard let time = partyPausedTime, durationMilliseconds > 0 else { return }
+        position = min(time / durationMilliseconds, 1)
+        lastPosition = position
+    }
+
+    private func updateTimeLabels(initial: Bool = false) {
+        let waitingForSeek = pendingPosition > 0 || seekTarget != nil
+        let time = waitingForSeek || initial ? position * durationMilliseconds : max(0, milliseconds)
+        elapsed = Self.formatSeconds(time / 1000)
+        if durationMilliseconds > 0 {
+            durationText = Self.formatSeconds(durationMilliseconds / 1000)
+            remainingText = "-" + Self.formatSeconds(max(0, durationMilliseconds - time) / 1000)
+        }
+    }
+
+    func setSoftwareVolumeBoost(_ level: Double) {
+        // 0...1 uses iOS system volume; 1...2 boosts VLC software gain (100...200%).
+        let vlcVolume = level > 1.0 ? Int32((min(level, 2.0) * 100.0).rounded()) : 100
+        player.audio?.volume = vlcVolume
+    }
+
+    // MARK: - Playback updates and delegate callbacks
+
+    func refresh() {
+        guard url != nil else { return }
+        let state = player.state
+        videoView.updateVideoGeometry(size: player.videoSize, aspectRatio: player.videoAspectRatio,
+                                      fillsContainer: player.videoFitMode == .larger)
+        let length = Double(player.media?.length.intValue ?? 0)
+        if length > 0 { durationMilliseconds = length }
+        if !failed && (state == .error || (loading && Date().timeIntervalSince(openingSince) > 45 && !player.isPlaying)) {
+            failed = true
+            loading = false
+            player.stop()
+        } else if !failed {
+            loading = state == .opening || (state == .playing && bufferProgress < 1)
+            if state == .playing && player.isSeekable && pendingPosition > 0 {
+                let target = pendingPosition
+                pendingPosition = 0
+                issueSeek(target)
+            }
+            if let target = seekTarget, let issued = seekIssuedAt {
+                let tolerance = durationMilliseconds > 0 ? min(0.005, 1500 / durationMilliseconds) : 0.002
+                let timeArrived = durationMilliseconds <= 0 || abs(Double(player.time.intValue) - target * durationMilliseconds) <= 1500
+                let arrived = timeArrived && player.position.isFinite && abs(player.position - target) <= tolerance
+                if arrived || Date().timeIntervalSince(issued) > 8 {
+                    seekTarget = nil
+                    seekIssuedAt = nil
+                }
+            }
+            if partyPausedTime != nil {
+                updatePausedProgress()
+            } else if pendingPosition == 0 && seekTarget == nil && (state == .playing || state == .paused) && player.isSeekable && player.position.isFinite {
+                position = min(max(player.position, 0), 1)
+                lastPosition = position
+            }
+            if state == .stopped && lastPosition >= 0.97 { finished = true; lastPosition = 0 }
+        }
+        playing = isRunning
+        seekable = player.isSeekable
+        updateTimeLabels()
+        if seekTarget == nil { finishPictureInPictureSeek() }
+        pictureInPictureController?.invalidatePlaybackState()
+        audioTracks = player.audioTracks
+        subtitleTracks = player.textTracks
+        if !selectedDialogue, UserDefaults.standard.object(forKey: "preferDialogue") as? Bool ?? true,
+           let track = subtitleTracks.first(where: {
+               let name = $0.trackName.lowercased()
+               return name.contains("english") && !name.contains("sign") && !name.contains("song")
+           }) {
+            track.isSelectedExclusively = true
+            selectedDialogue = true
+        }
+        UIApplication.shared.isIdleTimerDisabled = playing || previousIdleTimer == true
+        TelepartySession.shared.ready(!loading && !failed && seekable)
+    }
+
+    func mediaPlayerBufferingChanged(_ progress: Float) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.url != nil else { return }
+            if self.bufferProgress == 1 && progress < 1 { self.openingSince = Date() }
+            self.bufferProgress = Double(progress)
+            self.refresh()
+        }
+    }
+
+    func mediaPlayerTimeChanged(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
+    }
+
+    func mediaPlayerStateChanged(_ newState: VLCMediaPlayerState) {
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
+    }
+
+    func mediaPlayerLengthChanged(_ length: Int64) {
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
+    }
+
+    func stop() {
+        guard url != nil else { return }
+        resetPictureInPicture()
+        storePosition()
+        url = nil
+        seekTarget = nil
+        seekIssuedAt = nil
+        pendingPosition = 0
+        player.delegate = nil
+        player.stop()
+        UIApplication.shared.isIdleTimerDisabled = previousIdleTimer ?? false
+        previousIdleTimer = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    // MARK: - Resume position and duration
+
+    private func savedPosition(for url: URL) -> Double {
+        guard UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true else { return 0 }
+        let positions = UserDefaults.standard.dictionary(forKey: "playbackPositions") as? [String: Double] ?? [:]
+        let position = positions[url.absoluteString] ?? 0
+        return (0.001..<0.97).contains(position) ? position : 0
+    }
+
+    private func storePosition() {
+        guard let url, UserDefaults.standard.object(forKey: "saveWatchHistory") as? Bool ?? true else { return }
+        var positions = UserDefaults.standard.dictionary(forKey: "playbackPositions") as? [String: Double] ?? [:]
+        positions[url.absoluteString] = lastPosition > 0.001 && lastPosition < 0.97 ? lastPosition : nil
+        UserDefaults.standard.set(positions, forKey: "playbackPositions")
+        if durationMilliseconds > 0 {
+            var durations = UserDefaults.standard.dictionary(forKey: "playbackDurations") as? [String: Double] ?? [:]
+            durations[url.absoluteString] = durationMilliseconds
+            UserDefaults.standard.set(durations, forKey: "playbackDurations")
+        }
+    }
+
+    // MARK: - Time formatting
+
+    static func formatTime(fromFraction fraction: Double, elapsedText: String, currentPosition: Double) -> String {
+        guard currentPosition > 0.005, let currentSeconds = parseSeconds(elapsedText) else {
+            return elapsedText
+        }
+        let total = currentSeconds / currentPosition
+        return formatSeconds(total * min(max(fraction, 0), 1))
+    }
+
+    static func parseSeconds(_ text: String) -> Double? {
+        let parts = text.split(separator: ":").compactMap { Double($0) }
+        switch parts.count {
+        case 2: return parts[0] * 60 + parts[1]
+        case 3: return parts[0] * 3600 + parts[1] * 60 + parts[2]
+        default: return nil
+        }
+    }
+
+    static func formatSeconds(_ raw: Double) -> String {
+        guard raw.isFinite, raw >= 0 else { return "--:--" }
+        let total = Int(raw.rounded())
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let seconds = total % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%d:%02d", minutes, seconds)
+    }
+}
+
+extension Playback: VLCPictureInPictureMediaControlling {
+    func play() {
+        guard currentURL != nil else { return }
+        if !isRunning { toggle() }
+    }
+
+    func seek(by offset: Int64, completion: (() -> Void)!) {
+        finishPictureInPictureSeek()
+        guard player.isSeekable, durationMilliseconds > 0 else { completion?(); return }
+        seek((milliseconds + Double(offset)) / durationMilliseconds)
+        pipSeekCompletion = completion
+        let timeout = DispatchWorkItem { [weak self] in self?.finishPictureInPictureSeek() }
+        pipSeekTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
+    }
+
+    func mediaLength() -> Int64 { Int64(max(0, durationMilliseconds)) }
+    func mediaTime() -> Int64 { Int64(max(0, milliseconds)) }
+    func isMediaSeekable() -> Bool { player.isSeekable }
+    func isMediaPlaying() -> Bool { isRunning }
+}

@@ -53,9 +53,14 @@ enum Catalog {
     static let icc = bundled("icc_library", as: [Category].self) ?? []
     static let dhaka = bundled("media_library", as: [Category].self) ?? []
     static let circle = bundled("circle_library", as: [Category].self) ?? []
-    static let picks = (bundled("topPicks", as: [Pick].self) ?? []).map {
-        MediaItem(title: $0.title, url: $0.url, poster: $0.posterUrl)
-    }
+    private static let topPicks = bundled("topPicks", as: [Pick].self) ?? []
+
+    // Keep title cleanup independent of the formats accepted by browsing and imports.
+    private static let commonExtensions: Set<String> = [
+        "mp4", "mkv", "avi", "mov", "webm", "wmv", "m4v", "ts", "mpg", "mpeg", "flv"
+    ]
+    static let videoExtensions = commonExtensions.union(["m3u8", "rmvb", "ogv"])
+    static let titleExtensions = commonExtensions.union(["m2ts", "iso"])
 
     static func bundled<T: Decodable>(_ name: String, as type: T.Type) -> T? {
         guard let url = Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Resources"),
@@ -64,7 +69,7 @@ enum Catalog {
     }
 
     static func picks(for server: MediaServer) -> [MediaItem] {
-        (bundled("topPicks", as: [Pick].self) ?? []).compactMap { pick in
+        topPicks.compactMap { pick in
             let url: URL?
             switch server {
             case .dhaka: url = pick.url
@@ -77,11 +82,10 @@ enum Catalog {
     }
 
     private static let posterCache = NSCache<NSString, NSURL>()
-    private static let posterPicks = bundled("topPicks", as: [Pick].self) ?? []
 
     static func poster(for item: MediaItem, info: PosterInfo) async -> URL? {
         if let poster = item.poster { return poster }
-        if let pick = posterPicks.first(where: {
+        if let pick = topPicks.first(where: {
             $0.url == item.url || $0.altUrl == item.url || $0.circleUrl == item.url
         }), let poster = pick.posterUrl { return poster }
 
@@ -156,7 +160,6 @@ enum Catalog {
     static func directoryItems(_ html: String, base: URL) -> [MediaItem] {
         let links = #"<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#
         guard let expression = try? NSRegularExpression(pattern: links, options: .caseInsensitive) else { return [] }
-        let videoExtensions: Set<String> = ["mp4", "mkv", "avi", "mov", "webm", "wmv", "m4v", "ts", "mpg", "mpeg", "flv", "m3u8", "rmvb", "ogv"]
         let parent = base.standardized.path
         let prefix = parent.hasSuffix("/") ? parent : parent + "/"
         var seen = Set<URL>()

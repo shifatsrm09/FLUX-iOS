@@ -1,0 +1,26 @@
+import Combine
+import Dispatch
+
+// Forward only changes used by the tab container. Playback timestamps,
+// transfer progress and room membership stay with their individual views.
+final class HomeUpdates: ObservableObject {
+    let library: OfflineLibrary
+    let party: TelepartySession
+    let objectWillChange = ObservableObjectPublisher()
+    private var subscription: AnyCancellable?
+
+    init(library: OfflineLibrary = .shared, party: TelepartySession = .shared) {
+        self.library = library
+        self.party = party
+        subscription = Publishers.Merge6(
+            library.$items.dropFirst().map { _ in () },
+            library.$collecting.dropFirst().map { _ in () },
+            library.$error.dropFirst().map { _ in () },
+            party.$active.dropFirst().map { _ in () },
+            party.$connecting.dropFirst().map { _ in () },
+            party.$status.dropFirst().map { _ in () }
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+}

@@ -25,8 +25,6 @@ enum MediaServer: String, CaseIterable, Identifiable {
 }
 
 extension Catalog {
-    static let videoExtensions: Set<String> = ["mp4", "mkv", "avi", "mov", "webm", "wmv", "m4v", "ts", "mpg", "mpeg", "flv", "m3u8", "rmvb", "ogv"]
-
     static func request(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode)

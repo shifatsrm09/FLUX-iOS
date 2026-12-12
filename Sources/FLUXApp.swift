@@ -8,10 +8,9 @@ extension Color {
 extension String {
     /// Strips common video/media file extensions for cleaner card and player titles.
     var withoutMediaExtension: String {
-        let exts: Set<String> = ["mkv", "mp4", "avi", "mov", "m4v", "webm", "ts", "flv", "wmv", "mpg", "mpeg", "m2ts", "iso"]
         let ns = self as NSString
         let ext = ns.pathExtension.lowercased()
-        if !ext.isEmpty && exts.contains(ext) {
+        if !ext.isEmpty && Catalog.titleExtensions.contains(ext) {
             return ns.deletingPathExtension
         }
         return self

@@ -79,30 +79,6 @@ struct ServerSettings: View {
     }
 }
 
-struct SearchScreen: View {
-    let query: String
-    let server: MediaServer
-    let play: (MediaItem) -> Void
-    let actions: (MediaItem) -> AnyView
-    @StateObject private var store = SearchStore()
-    @State private var selectedFolder: MediaItem?
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                SearchResultsView(query: query, server: server, store: store, play: play, actions: actions,
-                                  openFolder: { selectedFolder = $0 })
-            }.padding(.horizontal, 16)
-        }
-        .navigationDestination(isPresented: Binding(get: { selectedFolder != nil }, set: { if !$0 { selectedFolder = nil } })) {
-            if let selectedFolder {
-                CatalogFolder(item: selectedFolder, play: play, actions: actions)
-            }
-        }
-        .navigationTitle(query)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
 @MainActor final class SearchStore: ObservableObject {
     @Published var items: [MediaItem] = []
     @Published var loading = false

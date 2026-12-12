@@ -29,7 +29,6 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
     private var session: URLSession!
     private var tasks: [UUID: URLSessionDownloadTask] = [:]
     var backgroundCompletion: (() -> Void)?
-    var activeTitle: String? { records.first { $0.status == "Downloading" }?.item.title }
     var activeDownloadCount: Int { records.filter { $0.file == nil && $0.status == "Downloading" }.count }
     var storageBytes: Int64 { records.filter { $0.file != nil }.reduce(0) { $0 + $1.received } }
 
@@ -137,10 +136,6 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
         }
     }
 
-    func cancel() {
-        for id in Array(tasks.keys) { pause(id) }
-    }
-
     func remove(_ id: UUID) {
         guard let record = records.first(where: { $0.id == id }) else { return }
         if let url = localURL(record), Playback.shared.currentURL == url {
@@ -155,15 +150,6 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
             save()
             refreshItems()
         } catch { self.error = error.localizedDescription }
-    }
-
-    func delete(_ item: MediaItem) {
-        if let record = records.first(where: { localURL($0) == item.url }) { remove(record.id) }
-    }
-
-    func rename(_ item: MediaItem, to newTitle: String) {
-        guard let record = records.first(where: { localURL($0) == item.url }) else { return }
-        rename(record.id, to: newTitle)
     }
 
     func localItem(_ id: UUID) -> MediaItem? {
@@ -239,13 +225,6 @@ final class OfflineLibrary: NSObject, ObservableObject, URLSessionDownloadDelega
             }
             if let encoded = try? JSONEncoder().encode(updated) { UserDefaults.standard.set(encoded, forKey: key) }
         }
-    }
-
-    func fileSize(for item: MediaItem) -> Int64? {
-        guard let record = records.first(where: { localURL($0) == item.url }), record.received > 0 else {
-            return nil
-        }
-        return record.received
     }
 
     /// Reconcile files when Library is opened, including files added through Files.
