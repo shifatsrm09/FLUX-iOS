@@ -236,10 +236,9 @@ struct BrowseTab: View {
         let picks = showPicks ? Catalog.picks(for: server) : []
         if !picks.isEmpty {
             let visiblePicks = showAllTopPicks ? picks : Array(picks.prefix(6))
-            let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
             Section {
                 VStack(alignment: .leading, spacing: 10) {
-                    LazyVGrid(columns: columns, spacing: 14) {
+                    LazyVGrid(columns: PosterGrid.columns, spacing: 14) {
                         ForEach(visiblePicks) { item in
                             Button {
                                 if item.kind == .video { play(item) }
@@ -336,6 +335,10 @@ private extension View {
                     .background(Color(white: 0.08))
             }
     }
+}
+
+enum PosterGrid {
+    static let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
 }
 
 private struct PosterCard: View {

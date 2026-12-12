@@ -11,6 +11,7 @@ source tools/env.sh
     sed -n '/^struct SearchRequest:/,/^struct SearchResultsView:/p' Sources/Library/ManagementScreens.swift | sed '$d'
     echo 'struct Preview { let durationMilliseconds: Double; let elapsed = "0:00"'
     sed -n '/    func scrubPreview(/,/^}/p' Sources/Player/Playback.swift
+    cat Sources/Catalog/{PosterFamily,PosterResolver}.swift
     cat <<'SWIFT'
 protocol ObservableObject {}
 @propertyWrapper struct Published<Value> { var wrappedValue: Value }
@@ -185,7 +186,55 @@ func testPlayback() throws {
     precondition(store.results(for:slow) == nil)
     print("PASS: direct children, Circle picks, Dhaka retry, exact and fuzzy search, debounce, clear, repeat")
 }
+func testArtwork() async throws {
+    let base = URL(string: "https://example.org/Dexter/")!
+    let root = MediaItem(title: "Dexter (TV Series 2006–2013) 1080p", url: base, kind: .directory)
+    let season = MediaItem(title: "Season 2", url: base.appendingPathComponent("Season 2", isDirectory: true), kind: .directory).withPosterParent(root)
+    let episode = MediaItem(title: "EP1.mkv", url: season.url.appendingPathComponent("EP1.mkv")).withPosterParent(season)
+    let info = PosterInfo(root)
+    precondition(info.name == "Dexter" && info.year == "2006" && info.series)
+    let file = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".poster-test-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let first = PosterIndex(file: file)
+    func result(_ item: MediaItem, _ index: PosterIndex) async -> URL? {
+        await PosterResolver.resolve(item, lookup: true, index: index) { url -> URL? in
+            url.lastPathComponent == "broken" ? nil : url
+        }?.image
+    }
+    var special = episode
+    special.poster = base.appendingPathComponent("episode.jpg")
+    let direct = await result(special, first)
+    precondition(direct == special.poster)
+    await first.save()
+    let restored = PosterIndex(file: file)
+    let upward = await result(root, restored)
+    let upwardSeason = await result(season, restored)
+    precondition(upward == special.poster && upwardSeason == special.poster)
+    var parent = root
+    parent.poster = base.appendingPathComponent("show.jpg")
+    let own = await result(parent, restored)
+    precondition(own == parent.poster)
+    let second = PosterIndex()
+    _ = await result(parent, second)
+    var broken = episode
+    broken.poster = base.appendingPathComponent("broken")
+    let fallback = await result(broken, second)
+    precondition(fallback == parent.poster)
+    let override = await result(special, second)
+    precondition(override == special.poster)
+    let other = MediaItem(title: "Dexter New Blood", url: URL(string: "https://example.org/another/")!, kind: .directory)
+    let unrelated = await result(other, second)
+    precondition(unrelated == nil)
+    var local = MediaItem(title: "EP1.mkv", url: URL(fileURLWithPath: "/downloads/uuid.mkv"))
+    local.artworkSource = episode.url
+    local.artworkParents = episode.artworkParents
+    let saved = try JSONDecoder().decode(MediaItem.self, from: JSONEncoder().encode(local))
+    let localPoster = await result(saved, restored)
+    precondition(localPoster == special.poster)
+    print("PASS: poster priority, broken image, parent and child fallback, restart, saved copy and unrelated series")
+}
 try testPlayback()
 try await testSearch()
+try await testArtwork()
 SWIFT
 } | swift -

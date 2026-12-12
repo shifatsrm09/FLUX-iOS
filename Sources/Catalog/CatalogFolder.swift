@@ -79,7 +79,6 @@ struct CatalogFolder: View {
                     ForEach(matches) { row in
                         MediaRow(item: row, play: { selected in
                             var selected = selected
-                            if selected.poster == nil { selected.poster = item.poster }
                             if item.kind == .icc || item.kind == .circlePost {
                                 selected.posterTitle = item.title
                             }
@@ -87,7 +86,7 @@ struct CatalogFolder: View {
                                 MediaItem.EpisodeReference(title: $0.title, url: $0.url, season: $0.detail)
                             }
                             play(selected)
-                        }, actions: actions, openFolder: openFolder)
+                        }, actions: actions, openFolder: openFolder, showPoster: true)
                     }
                 }
                 .searchable(text: $query, prompt: "Filter this listing")

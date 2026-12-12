@@ -15,6 +15,9 @@ struct MediaItem: Codable, Hashable, Identifiable {
     var posterTitle: String? = nil
     var detail: String? = nil
     var episodes: [EpisodeReference]? = nil
+    var artworkSource: URL?
+    var artworkParents: [PosterNode]?
+    var artworkChildren: [PosterNode]?
 
     struct EpisodeReference: Codable, Hashable {
         let title: String
@@ -108,11 +111,16 @@ enum Catalog {
 
     private static let posterCache = PosterCache<URL>(limit: 512)
 
-    static func poster(for item: MediaItem, info: PosterInfo) async -> URL? {
+    static func poster(for item: MediaItem, info: PosterInfo, lookup: Bool = true) async -> URL? {
         if let poster = item.poster { return poster }
-        let streamURL = circleStreamURL(item.url)
-        if let poster = posters[streamURL] ?? posters[item.url] { return poster }
+        let source = item.artworkSource ?? item.url
+        if let poster = posters[circleStreamURL(source)] ?? posters[source] { return poster }
+        guard lookup else { return nil }
 
+        return await lookupPoster(info)
+    }
+
+    static func lookupPoster(_ info: PosterInfo) async -> URL? {
         guard UserDefaults.standard.object(forKey: "posterLookup") as? Bool ?? true else { return nil }
         let key = PosterInfo.key(info.name)
         guard !key.isEmpty else { return nil }
@@ -142,6 +150,12 @@ enum Catalog {
     }
 
     static func listing(_ item: MediaItem) async throws -> [MediaItem] {
+        let children = try await rawListing(item).map { $0.withPosterParent(item) }
+        await PosterIndex.shared.register(children, under: item)
+        return children
+    }
+
+    private static func rawListing(_ item: MediaItem) async throws -> [MediaItem] {
         if item.kind == .directory,
            let items = try? await h5ai(item.url, query: nil), !items.isEmpty { return items }
 

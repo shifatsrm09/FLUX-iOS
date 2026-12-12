@@ -103,7 +103,7 @@ extension PlayerScreen {
         // so resuming a card can rebuild the same episode sidebar.
         if let references = item.episodes, references.contains(where: { $0.url == episode.url }) {
             selected.episodes = references
-            selected.poster = selected.poster ?? item.poster
+            selected.artworkParents = selected.artworkParents ?? item.artworkParents
             selected.posterTitle = selected.posterTitle ?? item.posterTitle
         }
         currentItem = selected

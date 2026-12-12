@@ -13,7 +13,7 @@ struct PosterInfo {
     }
 
     init(_ item: MediaItem) {
-        let source = item.posterTitle ?? item.title
+        let source = item.title
         let raw = (source.removingPercentEncoding ?? source).withoutMediaExtension
             .replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression)
         func match(_ pattern: String) -> String? {
@@ -21,14 +21,18 @@ struct PosterInfo {
         }
         let episodePattern = #"(?i)\b(?:s\d{1,2}\s*e\d{1,3}|(?:episode|ep|e)\s*\d{1,3})\b"#
         episode = match(episodePattern)?.uppercased()
-        series = episode != nil || match(#"(?i)\b(?:series|season|s\d{1,2})\b"#) != nil
-        let suffix = #"(?i)\b(?:season|series|s\d{1,2}|(?:480|720|1080|2160)p|4k|blu[- ]?ray|web[ -]?(?:rip|dl)|[xh]26[45]|hevc|dual audio)\b.*$"#
+        let movieFolder = item.url.path.range(of: #"(?i)\bmovies?\b"#, options: .regularExpression) != nil
+        series = episode != nil || (item.kind == .directory && !movieFolder) || match(#"(?i)\b(?:series|season|s\d{1,2})\b"#) != nil
+        let suffix = #"(?i)\b(?:(?:tv[ -]+)?(?:mini[ -]*)?series|season|s\d{1,2}|(?:480|720|1080|2160)p|4k|blu[- ]?ray|web[ -]?(?:rip|dl)|[xh]26[45]|hevc|dual audio)\b.*$"#
         let title = raw.replacingOccurrences(of: episodePattern + ".*$", with: "", options: .regularExpression)
             .replacingOccurrences(of: suffix, with: "", options: .regularExpression)
-        let date = title.range(of: #"\b(?:19|20)\d{2}\b(?!.*\b(?:19|20)\d{2}\b)"#, options: .regularExpression)
+        let rangeYear = raw.range(of: #"\b(?:19|20)\d{2}(?=\s*[-–—]\s*(?:19|20)\d{2})"#, options: .regularExpression)
+        let date = title.range(of: #"\b(?:19|20)\d{2}(?=\s*[-–—]\s*(?:19|20)\d{2})"#, options: .regularExpression)
+            ?? title.range(of: #"\b(?:19|20)\d{2}\b(?!.*\b(?:19|20)\d{2}\b)"#, options: .regularExpression)
         let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-()[]"))
         let prefix = date.map { String(title[..<$0.lowerBound]).trimmingCharacters(in: trim) } ?? ""
-        year = prefix.isEmpty ? nil : date.map { String(title[$0]) }
+        let premiere = rangeYear.map { String(raw[$0]) }
+        year = premiere ?? (prefix.isEmpty ? nil : date.map { String(title[$0]) })
         name = (prefix.isEmpty ? title : prefix)
             .replacingOccurrences(of: #"\[[^\]]*\]"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: trim)
@@ -38,6 +42,9 @@ struct PosterInfo {
 struct PosterArtwork: View {
     let item: MediaItem
     @State private var artwork: UIImage?
+    @State private var needsFallback = false
+    @State private var retry = 0
+    private static let posterAvailable = Notification.Name("FLUX.posterAvailable")
     private static let images = PosterCache<UIImage>(limit: 32)
     @AppStorage("posterLookup") private var lookup = true
 
@@ -52,12 +59,27 @@ struct PosterArtwork: View {
         }
         .clipped()
         .accessibilityHidden(true)
-        .task(id: item) {
-            artwork = nil
-            guard let url = await Catalog.poster(for: item, info: info), !Task.isCancelled else { return }
-            let image = await Self.images.resolve(url.absoluteString) { await Self.thumbnail(url) }
-            if !Task.isCancelled { artwork = image }
+        .onReceive(NotificationCenter.default.publisher(for: Self.posterAvailable)) { event in
+            guard needsFallback, let source = event.object as? MediaItem else { return }
+            if item.posterParents.contains(where: { $0.id == PosterNode(source).id }) ||
+                source.posterParents.contains(where: { $0.id == PosterNode(item).id }) {
+                retry += 1
+            }
         }
+        .task(id: retry) {
+            needsFallback = false
+            let result = await PosterResolver.resolve(item, lookup: lookup) { url in
+                await Self.images.resolve(url.absoluteString) { await Self.thumbnail(url) }
+            }
+            guard !Task.isCancelled else { return }
+            artwork = result?.image
+            if let result, result.direct {
+                NotificationCenter.default.post(name: Self.posterAvailable, object: item)
+            } else if result == nil {
+                needsFallback = true
+            }
+        }
+        .id(item)
         .id(lookup)
     }
 

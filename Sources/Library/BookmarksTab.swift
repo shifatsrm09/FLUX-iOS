@@ -18,19 +18,31 @@ struct BookmarksTab: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
 
-                List { rows(bookmarks) }
-                    .listStyle(.plain)
+                ScrollView {
+                    LazyVGrid(columns: PosterGrid.columns, spacing: 14) {
+                        ForEach(bookmarks) { item in
+                            Group {
+                                if item.kind == .video {
+                                    Button { play(item) } label: { SearchCard(item: item, folder: false, compact: true) }
+                                } else {
+                                    NavigationLink {
+                                        CatalogFolder(item: item, play: play, actions: actions)
+                                    } label: { SearchCard(item: item, folder: true, compact: true) }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10))
+                            .contextMenu { actions(item) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                }
                     .overlay {
                         if bookmarks.isEmpty { Text("No bookmarks yet").foregroundStyle(.secondary) }
                     }
             }
             .toolbar(.hidden, for: .navigationBar)
-        }
-    }
-
-    private func rows(_ items: [MediaItem]) -> some View {
-        ForEach(items) { item in
-            MediaRow(item: item, play: play, actions: actions)
         }
     }
 }

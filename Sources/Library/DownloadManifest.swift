@@ -12,6 +12,7 @@ struct DownloadRecord: Codable, Identifiable {
     var preferredFilename: String?
     // PC file sharing can place a video anywhere under Documents.
     var relativeToDocuments: Bool?
+    var folders: [DownloadFolder]?
 }
 
 // The primary stays compatible with existing installations. Keep a second,

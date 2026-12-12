@@ -12,6 +12,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     @Published var error: String?
     @Published private(set) var collecting = false
 
+    private(set) var collectingFolder: DownloadFolder?
     private let worker = LibraryFiles()
     private var scanning = false
     private var scanAgain = false
@@ -32,7 +33,14 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         guard session != nil else { completion(); return }
         backgroundCompletion = completion
     }
-    var activeDownloadCount: Int { records.lazy.filter { $0.file == nil && $0.status == "Downloading" }.count }
+    var activeDownloadCount: Int {
+        var roots = Set<URL>()
+        if let collectingFolder { roots.insert(collectingFolder.id) }
+        for record in records where record.file == nil && record.status == "Downloading" {
+            roots.insert(record.folders?.first?.id ?? record.item.url)
+        }
+        return roots.count
+    }
     var storageBytes: Int64 { records.filter { $0.file != nil }.reduce(0) { $0 + $1.received } }
 
     private init(directory: URL) {
@@ -97,7 +105,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         reloadLibrary()
     }
 
-    func download(_ item: MediaItem, cached: Bool = false) {
+    func download(_ item: MediaItem, cached: Bool = false, folders: [DownloadFolder]? = nil) {
         guard canModifyLibrary, item.kind == .video, !item.url.isFileURL else { return }
         guard item.url.pathExtension.lowercased() != "m3u8" else {
             error = "Playlist streams can be played online. Choose a video file for offline downloading."
@@ -106,7 +114,15 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         if let index = downloadIndex(for: item.url) {
             // Files may have removed the video since the last Library scan.
             let missing = reconcileDownload(at: index)
-            if !cached && records[index].cached {
+            // A previously downloaded season can become part of its parent series.
+            if let folders, let root = folders.first,
+               records[index].folders?.first.map({ old in
+                   old.id != root.id && folders.contains { $0.id == old.id }
+               }) ?? true {
+                records[index].folders = folders
+                records[index].cached = false
+                save()
+            } else if !cached && records[index].cached {
                 records[index].cached = false
                 save()
             }
@@ -114,7 +130,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             if records[index].file == nil { resume(records[index].id) }
             return
         }
-        let record = DownloadRecord(id: UUID(), item: item, cached: cached)
+        let record = DownloadRecord(id: UUID(), item: item, cached: cached, folders: folders)
         records.append(record)
         save()
         resume(record.id)
@@ -230,6 +246,8 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             detail: old.item.detail
         )
         updatedItem.episodes = old.item.episodes
+        updatedItem.artworkParents = old.item.artworkParents
+        updatedItem.artworkSource = old.item.artworkSource
         records[index].item = updatedItem
         records[index].preferredFilename = filename
         if let file = old.file {
@@ -253,7 +271,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             let updated = media.compactMap { item -> MediaItem? in
                 guard item.url == oldURL else { return item }
                 guard let newURL else { return nil }
-                return MediaItem(title: title ?? item.title, url: newURL, kind: item.kind, poster: item.poster, posterTitle: item.posterTitle, detail: item.detail, episodes: item.episodes)
+                return MediaItem(title: title ?? item.title, url: newURL, kind: item.kind, poster: item.poster, posterTitle: item.posterTitle, detail: item.detail, episodes: item.episodes, artworkSource: item.artworkSource, artworkParents: item.artworkParents)
             }
             if let encoded = try? JSONEncoder().encode(updated) { UserDefaults.standard.set(encoded, forKey: key) }
         }
@@ -315,6 +333,8 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
               let url = localURL(records[index]), files.fileExists(atPath: url.path) else { return item }
         var local = MediaItem(title: item.title, url: url, poster: item.poster, posterTitle: item.posterTitle, detail: item.detail)
         local.episodes = item.episodes
+        local.artworkSource = item.url
+        local.artworkParents = item.artworkParents ?? records[index].item.artworkParents
         return local
     }
 
@@ -348,21 +368,29 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
 
     func downloadFolder(_ root: MediaItem) async {
         guard canModifyLibrary, !collecting else { return }
+        collectingFolder = DownloadFolder(root)
         collecting = true
         stopCollecting = false
-        defer { collecting = false }
-        var pending = [root]
+        defer {
+            collectingFolder = nil
+            collecting = false
+        }
+        var pending = [(root, [DownloadFolder]())]
         var visited = Set<URL>()
         do {
-            while let item = pending.popLast() {
+            while let (item, parents) = pending.popLast() {
                 if stopCollecting { break }
                 try Task.checkCancellation()
                 guard visited.insert(item.url).inserted else { continue }
                 if item.kind == .video {
-                    download(item)
+                    download(item, folders: parents)
                     // Let pause, deletion and background callbacks run between files.
                     await Task.yield()
-                } else { pending += try await Catalog.listing(item) }
+                } else {
+                    let path = parents + [DownloadFolder(item)]
+                    let children = try await Catalog.listing(item)
+                    pending += children.reversed().map { ($0, path) }
+                }
             }
         } catch { self.error = "Folder download interrupted. Queued videos were kept. \(error.localizedDescription)" }
     }
@@ -475,7 +503,9 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         for record in records {
             guard let url = localURL(record) else { continue }
             index[record.id] = MediaItem(title: record.item.title, url: url, poster: record.item.poster,
-                                         posterTitle: record.item.posterTitle, detail: record.item.detail)
+                                         posterTitle: record.item.posterTitle, detail: record.item.detail,
+                                         artworkSource: record.item.url,
+                                         artworkParents: record.item.artworkParents ?? record.folders?.reversed().map { PosterNode($0.item) })
         }
         guard localIndex != index else { return }
         localIndex = index

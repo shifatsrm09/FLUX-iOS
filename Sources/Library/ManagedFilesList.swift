@@ -17,37 +17,58 @@ struct ManagedFilesList: View {
     @State private var name = ""
     @State private var sortNewest = false
 
-    private var visible: [DownloadRecord] {
+    @State private var path: [DownloadFolder] = []
+
+    private var page: FilePage {
         let records = offline.records.filter {
             (includeCache || !$0.cached) &&
-            (completedOnly ? offline.localItem($0.id) != nil : !$0.item.url.isFileURL) &&
-            (query.isEmpty || $0.item.title.localizedCaseInsensitiveContains(query))
+            (completedOnly ? offline.localItem($0.id) != nil : !$0.item.url.isFileURL)
         }
-        let sorted = sortNewest ? Array(records.reversed()) : records.sorted { $0.item.title.localizedStandardCompare($1.item.title) == .orderedAscending }
-        guard !completedOnly else { return sorted }
-        // Keep current transfers above finished files, preserving the chosen sort in each group.
-        let active = sorted.filter { $0.status == "Downloading" }
-        return active + sorted.filter { $0.status != "Downloading" }
+        var result = FilePage(records, path: path, query: query, newest: sortNewest)
+        if !completedOnly {
+            result.files = result.files.filter { $0.status == "Downloading" } + result.files.filter { $0.status != "Downloading" }
+            result.folders = result.folders.filter { $0.active } + result.folders.filter { !$0.active }
+        }
+        return result
     }
+
     private var chosen: [DownloadRecord] {
         offline.records.filter { selected.contains($0.id) && (includeCache || !$0.cached) && (completedOnly || $0.file == nil) }
     }
     var body: some View {
-        let visible = self.visible
+        let page = self.page
+        let visible = page.files
+        let count = visible.count + page.folders.count
         let chosen = selected.isEmpty ? [] : self.chosen
         let sharedURLs = chosen.compactMap { offline.localItem($0.id)?.url }
         VStack(spacing: 0) {
+            if let current = path.last {
+                Button {
+                    path.removeLast()
+                    selected.removeAll()
+                    selecting = false
+                } label: {
+                    Label(current.title, systemImage: "chevron.left")
+                        .lineLimit(1).font(.headline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                }
+                .accessibilityHint("Back to parent folder")
+            }
             HStack {
                 if selecting {
                     Text("\(chosen.count) selected").font(.subheadline)
                     Spacer()
                     Menu("Selection") {
-                        Button("Select all shown") { selected.formUnion(visible.filter { completedOnly || $0.file == nil }.map(\.id)) }
-                            .disabled(visible.isEmpty)
+                        Button("Select all shown") {
+                            for group in page.folders { selected.formUnion(selectable(group)) }
+                            selected.formUnion(visible.filter { completedOnly || $0.file == nil }.map(\.id))
+                        }
+                        .disabled(count == 0)
                         Button("Clear selection") { selected.removeAll() }.disabled(selected.isEmpty)
                     }
                 } else {
-                    Text("\(visible.count) items").font(.subheadline).foregroundStyle(.secondary)
+                    Text("\(count) items").font(.subheadline).foregroundStyle(.secondary)
                     Spacer()
                     Menu {
                         Button("Name") { sortNewest = false }
@@ -64,73 +85,32 @@ struct ManagedFilesList: View {
             .frame(minHeight: 44)
 
             ScrollViewReader { proxy in
-                List {
-                    if !completedOnly && offline.collecting {
-                        ProgressView("Finding videos in folder")
-                        Button("Stop finding videos") { offline.stopFolderCollection() }
-                    }
-                    if visible.isEmpty {
-                        Text(query.isEmpty ? (completedOnly ? "No files yet" : "No downloads yet") : "No matching files").foregroundStyle(.secondary)
-                    }
-                    ForEach(visible) { record in
-                        HStack(spacing: 12) {
-                            Button {
-                                if !completedOnly && record.file != nil {
-                                    if !selecting, offline.localItem(record.id) != nil { reveal?(record.id) }
+                Group {
+                    if completedOnly {
+                        ScrollView {
+                            if count == 0 { emptyLabel }
+                            LazyVGrid(columns: PosterGrid.columns, spacing: 14) {
+                                ForEach(page.folders) { group in
+                                    folderCard(group)
                                 }
-                                else if selecting || play == nil { selecting = true; toggle(record.id) }
-                                else if let item = offline.localItem(record.id) { play?(item) }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: selecting && (completedOnly || record.file == nil) ? (selected.contains(record.id) ? "checkmark.circle.fill" : "circle") : (record.file == nil ? "arrow.down.circle" : "film"))
-                                        .font(.title3)
-                                        .frame(width: 28)
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(record.item.title).foregroundStyle(.primary).lineLimit(2)
-                                            .multilineTextAlignment(.leading)
-                                        TransferStatus(offline: offline, record: record)
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .frame(minHeight: 52)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            if !selecting {
-                                if let reveal {
-                                    Button { reveal(record.id) } label: {
-                                        Image(systemName: "doc.text.magnifyingglass")
-                                            .frame(width: 44, height: 44)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .disabled(offline.localItem(record.id) == nil)
-                                    .accessibilityLabel("Show in Library")
-                                    .accessibilityValue(record.item.title)
-                                }
-                                if completedOnly || record.file == nil {
-                                    Menu { actions(record) } label: {
-                                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
-                                    }
-                                    .accessibilityLabel("Actions for \(record.item.title)")
+                                ForEach(visible) { record in
+                                    fileCard(record)
+                                        .id(record.id)
                                 }
                             }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
                         }
-                        .contextMenu { actions(record) }
-                        .id(record.id)
-                        .listRowBackground(record.id == libraryTarget ? Color.fluxAccent.opacity(0.32) : Color.clear)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if completedOnly || record.file == nil {
-                                Button("Delete", role: .destructive) { askDelete([record.id]) }
-                                Button("Rename") { beginRename(record) }
-                            }
-                        }
+                    } else {
+                        transfers(page)
                     }
                 }
-                .listStyle(.plain)
+                .id(path)
                 .task(id: libraryTarget) {
                     guard let id = libraryTarget, completedOnly else { return }
                     selecting = false
                     selected.removeAll()
+                    path = offline.records.first { $0.id == id }?.folders ?? []
                     await Task.yield()
                     guard !Task.isCancelled else { return }
                     proxy.scrollTo(id, anchor: .center)
@@ -173,16 +153,15 @@ struct ManagedFilesList: View {
             }
         }
         .onChange(of: offline.records.map(\.id)) { ids in selected.formIntersection(ids) }
-        .confirmationDialog("Delete \(deletion.count) \(deletion.count == 1 ? "item" : "items") permanently?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete permanently", role: .destructive) {
+        .alert("Delete \(deletion.count) \(deletion.count == 1 ? "item" : "items")?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) {
                 offline.remove(Set(deletion))
                 selected.formIntersection(offline.records.map(\.id))
                 deletion = []
             }
             Button("Cancel", role: .cancel) { deletion = [] }
         } message: {
-            let titles = offline.records.filter { deletion.contains($0.id) }.map(\.item.title)
-            Text(titles.prefix(6).joined(separator: "\n") + (titles.count > 6 ? "\n…and \(titles.count - 6) more" : "") + "\n\nDownloaded and imported copies will be permanently removed from this iPhone. Unfinished transfers will be cancelled. This cannot be undone; original files on servers or outside FLUX are kept.")
+            Text("This can’t be undone.")
         }
         .alert("Rename file", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("File name", text: $name)
@@ -196,6 +175,194 @@ struct ManagedFilesList: View {
         .alert("Files", isPresented: Binding(get: { !completedOnly && offline.error != nil }, set: { if !$0 { offline.error = nil } })) {
             Button("OK") { offline.error = nil }
         } message: { Text(offline.error ?? "") }
+    }
+
+    private var emptyLabel: some View {
+        Text(query.isEmpty ? (completedOnly ? "No files yet" : "No downloads yet") : "No matching files")
+            .foregroundStyle(.secondary)
+    }
+
+    private func selectable(_ group: FolderGroup) -> Set<UUID> {
+        Set(group.records.filter { completedOnly || $0.file == nil }.map(\.id))
+    }
+
+    private func open(_ group: FolderGroup) {
+        if selecting {
+            let ids = selectable(group)
+            if ids.isSubset(of: selected) { selected.subtract(ids) }
+            else { selected.formUnion(ids) }
+        } else {
+            path.append(group.folder)
+        }
+    }
+
+    private func selectionMark(_ marked: Bool) -> some View {
+        Image(systemName: marked ? "checkmark.circle.fill" : "circle")
+            .font(.title2).foregroundStyle(.white)
+            .padding(8).background(.black.opacity(0.6), in: Circle()).padding(4)
+    }
+
+    private func folderCard(_ group: FolderGroup) -> some View {
+        Button { open(group) } label: {
+            SearchCard(item: group.card, folder: true, compact: true)
+                .overlay(alignment: .topLeading) {
+                    Image(systemName: "folder.fill").foregroundStyle(.white)
+                        .padding(8).background(.black.opacity(0.6), in: Circle()).padding(6)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if selecting { selectionMark(selectable(group).isSubset(of: selected)) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Select folder contents") {
+                selecting = true
+                selected.formUnion(selectable(group))
+            }
+            Button("Delete folder contents", role: .destructive) { askDelete(group.records.map(\.id)) }
+        }
+    }
+
+    @ViewBuilder private func fileCard(_ record: DownloadRecord) -> some View {
+        if let item = offline.localItem(record.id) {
+            let size = ByteCountFormatter.string(fromByteCount: record.received, countStyle: .file)
+            Button {
+                if selecting { toggle(record.id) }
+                else { play?(item) }
+            } label: {
+                SearchCard(item: item, folder: false, compact: true, caption: record.cached ? "Viewing cache · \(size)" : size)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu { actions(record) }
+            .overlay(alignment: .topTrailing) {
+                if selecting { selectionMark(selected.contains(record.id)) }
+                else {
+                    Menu { actions(record) } label: {
+                        Image(systemName: "ellipsis").foregroundStyle(.white)
+                            .frame(width: 32, height: 32).background(.black.opacity(0.6), in: Circle())
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Actions for \(record.item.title)")
+                }
+            }
+            .overlay {
+                if libraryTarget == record.id {
+                    RoundedRectangle(cornerRadius: 10).stroke(Color.fluxAccent, lineWidth: 3).allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
+    private func transfers(_ page: FilePage) -> some View {
+        let visible = page.files
+        return List {
+            if let root = offline.collectingFolder {
+                if !page.folders.contains(where: { $0.id == root.id }) && path.isEmpty {
+                    ProgressView("Finding videos in \(root.title)")
+                }
+                Button("Stop finding videos") { offline.stopFolderCollection() }
+            }
+            if visible.isEmpty && page.folders.isEmpty && !offline.collecting { emptyLabel }
+            ForEach(page.folders) { group in
+                HStack {
+                    Button { open(group) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: selecting && !selectable(group).isEmpty
+                                  ? (selectable(group).isSubset(of: selected) ? "checkmark.circle.fill" : "circle") : "folder")
+                                .font(.title3).frame(width: 28)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(group.folder.title).lineLimit(2)
+                                let finding = offline.collectingFolder?.id == group.id
+                                Text("\(finding ? "Finding videos" : group.status) · \(group.completed)/\(group.records.count) files")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if finding { ProgressView() }
+                                else if group.completed < group.records.count {
+                                    FolderProgress(offline: offline, group: group)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if !selecting && group.completed < group.records.count && offline.collectingFolder?.id != group.id {
+                        Menu {
+                            Button("Select unfinished files") {
+                                selecting = true
+                                selected.formUnion(selectable(group))
+                            }
+                            if group.records.contains(where: { ["Downloading", "Queued"].contains($0.status) }) {
+                                Button("Pause folder") {
+                                    for record in group.records { offline.pause(record.id) }
+                                }
+                            }
+                            if group.records.contains(where: { ["Paused", "Failed", "Missing"].contains($0.status) }) {
+                                Button("Resume folder") {
+                                    for record in group.records where ["Paused", "Failed", "Missing"].contains(record.status) {
+                                        offline.resume(record.id)
+                                    }
+                                }
+                            }
+                        } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                    }
+                }
+            }
+            ForEach(visible) { record in
+                HStack(spacing: 12) {
+                    Button {
+                        if record.file != nil {
+                            if !selecting, offline.localItem(record.id) != nil { reveal?(record.id) }
+                        }
+                        else { selecting = true; toggle(record.id) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: selecting && record.file == nil ? (selected.contains(record.id) ? "checkmark.circle.fill" : "circle") : (record.file == nil ? "arrow.down.circle" : "film"))
+                                .font(.title3)
+                                .frame(width: 28)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(record.item.title).foregroundStyle(.primary).lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                TransferStatus(offline: offline, record: record)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 52)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if !selecting {
+                        if let reveal {
+                            Button { reveal(record.id) } label: {
+                                Image(systemName: "doc.text.magnifyingglass")
+                                    .frame(width: 44, height: 44)
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(offline.localItem(record.id) == nil)
+                            .accessibilityLabel("Show in Library")
+                            .accessibilityValue(record.item.title)
+                        }
+                        if record.file == nil {
+                            Menu { actions(record) } label: {
+                                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Actions for \(record.item.title)")
+                        }
+                    }
+                }
+                .contextMenu { actions(record) }
+                .id(record.id)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    if record.file == nil {
+                        Button("Delete", role: .destructive) { askDelete([record.id]) }
+                        Button("Rename") { beginRename(record) }
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
     }
 
     private func toggle(_ id: UUID) {
@@ -222,6 +389,29 @@ struct ManagedFilesList: View {
             Button("Rename") { beginRename(record) }
             Button("Select") { selecting = true; selected.insert(record.id) }
             Button("Delete permanently", role: .destructive) { askDelete([record.id]) }
+        }
+    }
+}
+
+private struct FolderProgress: View {
+    let offline: OfflineLibrary
+    let group: FolderGroup
+
+    var body: some View {
+        let complete = Double(group.completed)
+        let total = Double(group.records.count)
+        let active = group.records.filter { $0.status == "Downloading" }
+        if active.isEmpty {
+            ProgressView(value: complete, total: total)
+        } else {
+            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                let progress = active.reduce(complete) { sum, record in
+                    let bytes = offline.transferBytes(record)
+                    guard bytes.expected > 0 else { return sum }
+                    return sum + min(1, Double(bytes.received) / Double(bytes.expected))
+                }
+                ProgressView(value: min(total, progress), total: total)
+            }
         }
     }
 }

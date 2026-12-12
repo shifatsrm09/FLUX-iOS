@@ -206,17 +206,21 @@ private struct DhakaSearchCards: View {
     }
 }
 
-private struct SearchCard: View {
+struct SearchCard: View {
     let item: MediaItem
     let folder: Bool
+    var compact = false
+    var caption: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             PosterArtwork(item: item)
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(3, reservesSpace: true)
-            Text(item.detail ?? (folder ? "Folder" : item.url.pathExtension.uppercased()))
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
+            Text(compact ? item.title.withoutMediaExtension : item.title)
+                .font((compact ? Font.caption : .subheadline).weight(.semibold))
+                .lineLimit(compact ? 2 : 3, reservesSpace: true)
+            Text(caption ?? item.detail ?? (folder ? "Folder" : item.url.pathExtension.uppercased()))
+                .font(compact ? .caption2 : .caption).foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

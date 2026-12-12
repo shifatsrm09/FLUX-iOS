@@ -5,8 +5,73 @@ cd "$(dirname "$0")/.."
 source tools/env.sh
 {
     sed '/^enum Catalog {/,$d' Sources/Catalog/Catalog.swift
-    cat Sources/Library/{DownloadManifest,LibraryFiles}.swift
+    cat Sources/Library/{DownloadManifest,DownloadFolders,LibraryFiles}.swift
+    cat Sources/Catalog/PosterFamily.swift
     cat <<'SWIFT'
+enum Catalog {
+    static let root = MediaItem(title: "Moon Knight", url: URL(string: "https://example.org/moon")!, kind: .directory)
+    static func listing(_ item: MediaItem) async throws -> [MediaItem] {
+        if item.url == root.url {
+            return ["S01", "S02"].map { MediaItem(title: $0, url: root.url.appendingPathComponent($0), kind: .directory) }
+        }
+        return [root] + ["E01", "E02"].map { MediaItem(title: $0, url: item.url.appendingPathComponent($0 + ".mkv")) }
+    }
+}
+final class CollectionFixture {
+    var collecting = false, stopCollecting = false, canModifyLibrary = true
+    var collectingFolder: DownloadFolder?
+    var error: String?
+    var queued: [[String]] = []
+    func download(_ item: MediaItem, folders: [DownloadFolder]) {
+        precondition(collectingFolder?.id == Catalog.root.url)
+        queued.append(folders.map(\.title) + [item.title])
+    }
+SWIFT
+    sed -n '/^    func downloadFolder(/,/^    }$/p' Sources/Library/OfflineLibrary.swift
+    cat <<'SWIFT'
+}
+let collection = CollectionFixture()
+await collection.downloadFolder(Catalog.root)
+precondition(!collection.collecting && collection.collectingFolder == nil && collection.error == nil)
+precondition(collection.queued == [["Moon Knight","S01","E01"],["Moon Knight","S01","E02"],
+                                   ["Moon Knight","S02","E01"],["Moon Knight","S02","E02"]])
+print("PASS: folder queue preserves season paths, skips cycles and ends collection")
+func testFolderGroups() throws {
+    func folder(_ name: String, _ path: String) -> DownloadFolder {
+        DownloadFolder(MediaItem(title: name, url: URL(string: "https://example.org/" + path)!, kind: .directory))
+    }
+    let moon = folder("Moon Knight", "moon")
+    let other = folder("Moon Knight", "other")
+    let season = folder("Season 1", "moon/s1")
+    let second = folder("Season 2", "moon/s2")
+    func record(_ name: String, _ path: [DownloadFolder]?, _ status: String) -> DownloadRecord {
+        let id = UUID()
+        return DownloadRecord(id: id, item: MediaItem(title: name, url: URL(string: "https://example.org/" + id.uuidString)!),
+                              status: status, file: status == "Complete" ? id.uuidString + ".mkv" : nil, folders: path)
+    }
+    let records = [record("E02", [moon, season], "Downloading"), record("E01", [moon, season], "Complete"),
+                   record("E03", [moon,second], "Queued"), record("Unrelated", [other], "Paused"), record("Movie", nil, "Complete")]
+    let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".group-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let manifest = DownloadManifest(directory: root, recoveryDirectory: root.appendingPathComponent("backup"))
+    _ = try manifest.load()
+    try manifest.save(records)
+    let restored = try manifest.load().records
+    let downloads = FilePage(restored, path: [], query: "", newest: false)
+    precondition(downloads.folders.count == 2 && downloads.files.map(\.item.title) == ["Movie"])
+    let group = downloads.folders.first { $0.id == moon.id }!
+    precondition(group.status == "Downloading" && group.completed == 1 && group.records.count == 3)
+    let library = FilePage(restored.filter { $0.file != nil }, path: [], query: "", newest: false)
+    precondition(library.folders.count == 1 && library.folders[0].completed == 1 && library.files.count == 1)
+    let seasons = FilePage(restored, path: [moon], query: "", newest: false)
+    precondition(seasons.folders.map(\.id) == [season.id, second.id] && seasons.files.isEmpty)
+    let episodes = FilePage(restored, path: [moon,season], query: "moon", newest: false)
+    precondition(episodes.files.map(\.item.title) == ["E01","E02"])
+    let filtered = FilePage(restored, path: [], query: "E03", newest: false)
+    precondition(filtered.folders.map(\.id) == [moon.id] && filtered.files.isEmpty)
+    print("PASS: grouped downloads, nested Library, duplicate names, search, standalone files and restart")
+}
+try testFolderGroups()
 func testManifest() throws {
     let files = FileManager.default
     let root = URL(fileURLWithPath: files.currentDirectoryPath)
