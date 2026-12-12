@@ -1231,9 +1231,12 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 guard let self, self.pictureInPictureGeneration == generation else { return }
                 self.pictureInPictureActive = active
                 if active {
+                    self.videoView.holdInlineLayout()
                     self.backgroundPause?.cancel()
                 } else {
-                    self.videoView.stabilizeInlineLayout()
+                    if UIApplication.shared.applicationState == .active {
+                        self.videoView.restoreInlineLayout()
+                    }
                     if UIApplication.shared.applicationState == .background { self.pause() }
                 }
             }
@@ -1243,7 +1246,13 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func applicationPhaseChanged(_ phase: ScenePhase) {
         backgroundPause?.cancel()
-        if phase == .active { videoView.stabilizeInlineLayout() }
+        if phase == .active && !pictureInPictureActive {
+            if videoView.holdsInlineLayout {
+                videoView.restoreInlineLayout()
+            } else {
+                videoView.stabilizeInlineLayout()
+            }
+        }
         guard phase == .background, currentURL != nil else { return }
         storePosition()
         // Let iOS complete automatic PiP before applying the non-PiP pause policy.
@@ -1258,6 +1267,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     private func resetPictureInPicture() {
+        videoView.resetInlineLayout()
         pictureInPictureGeneration = UUID()
         backgroundPause?.cancel()
         finishPictureInPictureSeek()
@@ -1337,7 +1347,6 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     func start(_ url: URL) {
         if self.url != nil { storePosition() }
         resetPictureInPicture()
-        videoView.updateVideoGeometry(size: .zero, aspectRatio: nil, fillsContainer: false)
         self.url = url
         partyPausedTime = nil
         finished = false

@@ -6,6 +6,36 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
     weak var playback: Playback?
     private(set) var contentAspectRatio: CGFloat?
     private(set) var fillsContainer = false
+    private(set) var holdsInlineLayout = false
+    private var pendingRestore: DispatchWorkItem?
+
+    func holdInlineLayout() {
+        pendingRestore?.cancel()
+        pendingRestore = nil
+        holdsInlineLayout = true
+    }
+
+    func restoreInlineLayout() {
+        guard holdsInlineLayout, pendingRestore == nil else { return }
+        // Let the foreground and PiP callbacks finish before measuring the host.
+        let restore = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingRestore = nil
+            self.holdsInlineLayout = false
+            self.stabilizeInlineLayout()
+        }
+        pendingRestore = restore
+        DispatchQueue.main.async(execute: restore)
+    }
+
+    func resetInlineLayout() {
+        pendingRestore?.cancel()
+        pendingRestore = nil
+        holdsInlineLayout = false
+        contentAspectRatio = nil
+        fillsContainer = false
+        stabilizeInlineLayout()
+    }
 
     func updateVideoGeometry(size: CGSize, aspectRatio: String?, fillsContainer: Bool) {
         var ratio: CGFloat?
@@ -18,6 +48,8 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
                 ratio = CGFloat(parts[0] / parts[1])
             }
         }
+        // VLC can briefly report zero dimensions when returning its output.
+        if ratio == nil && contentAspectRatio != nil { return }
         guard ratio != contentAspectRatio || self.fillsContainer != fillsContainer else { return }
         contentAspectRatio = ratio
         self.fillsContainer = fillsContainer
@@ -73,7 +105,7 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
     }
 
     func stabilizeInlineLayout() {
-        guard let container = superview as? VLCVideoContainer else { return }
+        guard !holdsInlineLayout, let container = superview as? VLCVideoContainer else { return }
         UIView.performWithoutAnimation {
             container.setNeedsLayout()
             container.layoutIfNeeded()
@@ -114,7 +146,7 @@ final class VLCVideoContainer: UIView {
     required init?(coder: NSCoder) { fatalError("Use init(videoView:)") }
 
     override func layoutSubviews() {
-        guard bounds.width > 0, bounds.height > 0, videoView.superview === self else {
+        guard !videoView.holdsInlineLayout, bounds.width > 0, bounds.height > 0, videoView.superview === self else {
             super.layoutSubviews()
             return
         }
