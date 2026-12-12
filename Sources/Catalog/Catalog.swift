@@ -53,7 +53,10 @@ enum Catalog {
     static let icc = bundled("icc_library", as: [Category].self) ?? []
     static let dhaka = bundled("media_library", as: [Category].self) ?? []
     static let circle = bundled("circle_library", as: [Category].self) ?? []
-    private static let topPicks = bundled("topPicks", as: [Pick].self) ?? []
+    private static let topPicks = (bundled("topPicks", as: [Pick].self) ?? []).map { pick in
+        Pick(title: pick.title, url: pick.url, posterUrl: pick.posterUrl, altUrl: pick.altUrl,
+             circleUrl: pick.circleUrl.map(circleStreamURL))
+    }
 
     // Keep title cleanup independent of the formats accepted by browsing and imports.
     private static let commonExtensions: Set<String> = [
@@ -66,6 +69,13 @@ enum Catalog {
         guard let url = Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Resources"),
               let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
+    }
+
+    static func circleStreamURL(_ source: URL) -> URL {
+        guard source.host?.lowercased() == "index.circleftp.net",
+              var parts = URLComponents(url: source, resolvingAgainstBaseURL: false) else { return source }
+        parts.host = "15.1.4.2"
+        return parts.url ?? source
     }
 
     static func picks(for server: MediaServer) -> [MediaItem] {
@@ -85,8 +95,9 @@ enum Catalog {
 
     static func poster(for item: MediaItem, info: PosterInfo) async -> URL? {
         if let poster = item.poster { return poster }
+        let streamURL = circleStreamURL(item.url)
         if let pick = topPicks.first(where: {
-            $0.url == item.url || $0.altUrl == item.url || $0.circleUrl == item.url
+            $0.url == item.url || $0.altUrl == item.url || $0.circleUrl == streamURL
         }), let poster = pick.posterUrl { return poster }
 
         guard UserDefaults.standard.object(forKey: "posterLookup") as? Bool ?? true else { return nil }
@@ -157,18 +168,23 @@ enum Catalog {
         }
     }
 
+    static func isImmediateChild(_ target: URL, of base: URL) -> Bool {
+        guard target.host == base.host, target.port == base.port, target.scheme == base.scheme,
+              target.fragment == nil else { return false }
+        let parent = base.standardized.pathComponents
+        let child = target.standardized.pathComponents
+        return child.count == parent.count + 1 && child.starts(with: parent)
+            && ![".", ".."].contains(target.lastPathComponent)
+    }
+
     static func directoryItems(_ html: String, base: URL) -> [MediaItem] {
         let links = #"<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#
         guard let expression = try? NSRegularExpression(pattern: links, options: .caseInsensitive) else { return [] }
-        let parent = base.standardized.path
-        let prefix = parent.hasSuffix("/") ? parent : parent + "/"
         var seen = Set<URL>()
         return expression.matches(in: html, range: NSRange(html.startIndex..., in: html)).compactMap { match in
             guard let capture = (1...3).compactMap({ Range(match.range(at: $0), in: html) }).first else { return nil }
             let link = html[capture].replacingOccurrences(of: "&amp;", with: "&")
-            guard let url = MediaItem.webURL(link, relativeTo: base), url.host == base.host,
-                  url.port == base.port, url.scheme == base.scheme, url.fragment == nil,
-                  url.standardized.path.hasPrefix(prefix), url.standardized.path != parent else { return nil }
+            guard let url = MediaItem.webURL(link, relativeTo: base), isImmediateChild(url, of: base) else { return nil }
             let folder = url.hasDirectoryPath
             guard (folder || videoExtensions.contains(url.pathExtension.lowercased())),
                   seen.insert(url).inserted else { return nil }
@@ -213,13 +229,7 @@ private struct CirclePost: Decodable {
         func items(title: String, base: URL) -> [MediaItem] {
             func video(_ link: String?, _ title: String?, season: String? = nil) -> MediaItem? {
                 guard let link, let source = MediaItem.webURL(link, relativeTo: base) else { return nil }
-                var url = source
-                if source.host?.lowercased() == "index.circleftp.net",
-                   var components = URLComponents(url: source, resolvingAgainstBaseURL: false) {
-                    // The desktop client's Circle API adapter uses this BDIX endpoint.
-                    components.host = "15.1.4.2"
-                    url = components.url ?? source
-                }
+                let url = Catalog.circleStreamURL(source)
                 let name = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 return MediaItem(title: name.isEmpty ? url.lastPathComponent : name, url: url, detail: season)
             }
@@ -229,7 +239,11 @@ private struct CirclePost: Decodable {
                 return [video(link, title)].compactMap { $0 }
             case .seasons(let seasons):
                 return seasons.flatMap { season in
-                    season.episodes.compactMap { video($0.link, $0.title, season: season.seasonName) }
+                    season.episodes.compactMap { episode -> MediaItem? in
+                        guard var item = video(episode.link, episode.title, season: season.seasonName) else { return nil }
+                        item.posterTitle = title
+                        return item
+                    }
                 }
             }
         }

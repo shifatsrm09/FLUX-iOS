@@ -46,7 +46,8 @@ extension HomeView {
 
     func recordPlayback(_ item: MediaItem) {
         guard saveHistory, item.kind == .video else { return }
-        let updated = [item] + continueWatching.filter { $0.id != item.id }
+        let history = offline.history(for: item.url)
+        let updated = [item] + continueWatching.filter { !history.matches($0.url) }
         recentData = encode(Array(updated.prefix(30)))
     }
 

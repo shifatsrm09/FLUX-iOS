@@ -85,16 +85,7 @@ extension Catalog {
                   let target = MediaItem.webURL(href, relativeTo: url),
                   target.host == url.host
             else { return nil }
-            if query == nil {
-                // h5ai includes the requested directory and other tree nodes.
-                // A folder listing must contain only its immediate children.
-                let parent = url.standardized.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                let child = target.standardized.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                let prefix = parent.isEmpty ? "" : parent + "/"
-                guard child.hasPrefix(prefix) else { return nil }
-                let relative = String(child.dropFirst(prefix.count))
-                guard !relative.isEmpty, !relative.contains("/") else { return nil }
-            }
+            if query == nil && !isImmediateChild(target, of: url) { return nil }
             let directory = entry["size"] == nil || entry["size"] is NSNull
             guard directory || videoExtensions.contains(target.pathExtension.lowercased()) else { return nil }
             return MediaItem(title: target.lastPathComponent, url: target, kind: directory ? .directory : .video)
@@ -162,7 +153,7 @@ extension Catalog {
                 let retry = await fetch(fuzzy)
                 try Task.checkCancellation()
                 results = retry.0
-                failures.formUnion(retry.1)
+                failures = retry.1
             }
             if !failures.isEmpty { throw CatalogSearchError.partial(unique(results), failures.count) }
             return unique(results)
@@ -204,7 +195,6 @@ extension Catalog {
         // The providers cap their result lists. Probe a prefix to discover word
         // boundaries even when the original spelling already returned a few hits.
         try await collect([query])
-        let directMiss = candidates.isEmpty
         var terms = [key, words.joined(separator: " "), words.joined(separator: "-")]
         if key.count >= 5 { terms.append(String(key.prefix(4))) }
         try await collect(terms)
@@ -221,7 +211,7 @@ extension Catalog {
         }
         let exact = exactMatches()
         if !succeeded, let failure { throw failure }
-        guard exact.isEmpty || directMiss, let pattern = dhakaSearchPattern(key, allowTypo: true) else { return exact }
+        guard exact.isEmpty, let pattern = dhakaSearchPattern(key, allowTypo: true) else { return exact }
         let matcher = try NSRegularExpression(pattern: pattern, options: .caseInsensitive)
         func nearby() -> [MediaItem] {
             unique(candidates.filter { item in
@@ -255,8 +245,7 @@ extension Catalog {
             break
         }
         let recovered = exactMatches()
-        let ids = Set(recovered.map(\.url))
-        return recovered + nearby().filter { !ids.contains($0.url) }
+        return recovered.isEmpty ? nearby() : recovered
     }
 
     private static func providerSearch(_ query: String, server: MediaServer) async throws -> [MediaItem] {

@@ -99,7 +99,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             error = "Playlist streams can be played online. Choose a video file for offline downloading."
             return
         }
-        if let index = records.firstIndex(where: { $0.item.url == item.url }) {
+        if let index = downloadIndex(for: item.url) {
             // Files may have removed the video since the last Library scan.
             let missing = reconcileDownload(at: index)
             if !cached && records[index].cached {
@@ -183,7 +183,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     func localItem(_ id: UUID) -> MediaItem? {
         guard let record = records.first(where: { $0.id == id }), let url = localURL(record),
               files.fileExists(atPath: url.path) else { return nil }
-        return MediaItem(title: record.item.title, url: url, poster: record.item.poster, detail: record.item.detail)
+        return MediaItem(title: record.item.title, url: url, poster: record.item.poster, posterTitle: record.item.posterTitle, detail: record.item.detail)
     }
 
     func remove(_ ids: Set<UUID>) {
@@ -223,6 +223,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             url: old.item.url.isFileURL ? destination : old.item.url,
             kind: old.item.kind,
             poster: old.item.poster,
+            posterTitle: old.item.posterTitle,
             detail: old.item.detail
         )
         updatedItem.episodes = old.item.episodes
@@ -249,7 +250,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             let updated = media.compactMap { item -> MediaItem? in
                 guard item.url == oldURL else { return item }
                 guard let newURL else { return nil }
-                return MediaItem(title: title ?? item.title, url: newURL, kind: item.kind, poster: item.poster, detail: item.detail, episodes: item.episodes)
+                return MediaItem(title: title ?? item.title, url: newURL, kind: item.kind, poster: item.poster, posterTitle: item.posterTitle, detail: item.detail, episodes: item.episodes)
             }
             if let encoded = try? JSONEncoder().encode(updated) { UserDefaults.standard.set(encoded, forKey: key) }
         }
@@ -271,10 +272,24 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         save()
     }
 
+    private func downloadIndex(for url: URL) -> Int? {
+        if url.isFileURL { return records.firstIndex { localURL($0) == url } }
+        let normalized = Catalog.circleStreamURL(url)
+        return records.firstIndex { Catalog.circleStreamURL($0.item.url) == normalized }
+    }
+
+    func history(for url: URL) -> PlaybackHistory {
+        guard let index = downloadIndex(for: url), !records[index].item.url.isFileURL else {
+            return PlaybackHistory(source: url)
+        }
+        let record = records[index]
+        return PlaybackHistory(source: record.item.url, local: localURL(record))
+    }
+
     func cachedItem(_ item: MediaItem) -> MediaItem {
-        guard let record = records.first(where: { $0.item.url == item.url }),
-              let url = localURL(record), files.fileExists(atPath: url.path) else { return item }
-        var local = MediaItem(title: item.title, url: url, poster: item.poster, detail: item.detail)
+        guard let index = downloadIndex(for: item.url),
+              let url = localURL(records[index]), files.fileExists(atPath: url.path) else { return item }
+        var local = MediaItem(title: item.title, url: url, poster: item.poster, posterTitle: item.posterTitle, detail: item.detail)
         local.episodes = item.episodes
         return local
     }
@@ -420,7 +435,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     private func refreshItems() {
         items = records.compactMap { record in
             guard let url = localURL(record), files.fileExists(atPath: url.path) else { return nil }
-            return MediaItem(title: record.item.title, url: url, poster: record.item.poster, detail: record.item.detail)
+            return MediaItem(title: record.item.title, url: url, poster: record.item.poster, posterTitle: record.item.posterTitle, detail: record.item.detail)
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 

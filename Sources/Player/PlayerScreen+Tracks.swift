@@ -88,8 +88,7 @@ extension PlayerScreen {
                                 let subOff = playback.subtitleTracks.allSatisfy { !$0.isSelected }
                                 VStack(spacing: 2) {
                                     Button {
-                                        playback.player.deselectAllTextTracks()
-                                        playback.refresh()
+                                        playback.selectSubtitle(nil)
                                     } label: {
                                         HStack {
                                             Text("Off")
@@ -112,8 +111,7 @@ extension PlayerScreen {
 
                                     ForEach(Array(playback.subtitleTracks.enumerated()), id: \.offset) { entry in
                                         Button {
-                                            entry.element.isSelectedExclusively = true
-                                            playback.refresh()
+                                            playback.selectSubtitle(entry.element)
                                         } label: {
                                             HStack {
                                                 Text(entry.element.trackName)

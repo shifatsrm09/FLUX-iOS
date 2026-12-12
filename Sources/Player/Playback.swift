@@ -194,12 +194,13 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     private(set) var finished = false
     private var url: URL?
+    private var history: PlaybackHistory?
     private var pendingPosition = 0.0
     private var seekTarget: Double?
     private var seekIssuedAt: Date?
     private var durationMilliseconds = 0.0
     private var lastPosition = 0.0
-    private var selectedDialogue = false
+    private var subtitleChoiceMade = false
     private var bufferProgress = 1.0
     // VLC can still report playback for a few callbacks after a pause request.
     private var pauseRequested = false
@@ -214,21 +215,22 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     private var openingSince = Date()
 
-    func start(_ url: URL) {
+    func start(_ url: URL, history: PlaybackHistory) {
         if self.url != nil { storePosition() }
         resetPictureInPicture()
         self.url = url
+        self.history = history
         partyPausedTime = nil
         finished = false
-        selectedDialogue = false
+        subtitleChoiceMade = false
         player.delegate = self
         pauseRequested = false
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
-        pendingPosition = TelepartySession.shared.active ? 0 : savedPosition(for: url)
+        pendingPosition = TelepartySession.shared.active ? 0 : savedPosition(for: history)
         seekTarget = nil
         seekIssuedAt = nil
-        durationMilliseconds = (UserDefaults.standard.dictionary(forKey: "playbackDurations") as? [String: Double])?[url.absoluteString] ?? 0
+        durationMilliseconds = history.value("playbackDurations")
         if !durationMilliseconds.isFinite || durationMilliseconds < 0 { durationMilliseconds = 0 }
         lastPosition = pendingPosition
         position = pendingPosition
@@ -269,8 +271,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     func toggle() {
         if isRunning {
             pause()
-        } else if player.state == .stopped, let url {
-            start(url)
+        } else if player.state == .stopped, let url, let history {
+            start(url, history: history)
         } else {
             let resumeTime = milliseconds
             partyPausedTime = nil
@@ -329,6 +331,19 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
     }
 
+    func selectSubtitle(_ track: VLCMediaPlayer.Track?) {
+        subtitleChoiceMade = true
+        if let track { track.isSelectedExclusively = true }
+        else { player.deselectAllTextTracks() }
+        refresh()
+    }
+
+    func attachSubtitle(_ url: URL) -> Bool {
+        guard player.addPlaybackSlave(url, type: .subtitle, enforce: true) == 0 else { return false }
+        subtitleChoiceMade = true
+        return true
+    }
+
     func setSoftwareVolumeBoost(_ level: Double) {
         // 0...1 uses iOS system volume; 1...2 boosts VLC software gain (100...200%).
         let vlcVolume = level > 1.0 ? Int32((min(level, 2.0) * 100.0).rounded()) : 100
@@ -370,7 +385,11 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 position = min(max(player.position, 0), 1)
                 lastPosition = position
             }
-            if state == .stopped && lastPosition >= 0.97 { finished = true; lastPosition = 0 }
+            if state == .stopped && lastPosition >= 0.97 && !finished {
+                finished = true
+                storePosition()
+                lastPosition = 0
+            }
         }
         playing = isRunning
         seekable = player.isSeekable
@@ -379,13 +398,13 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         pictureInPictureController?.invalidatePlaybackState()
         audioTracks = player.audioTracks
         subtitleTracks = player.textTracks
-        if !selectedDialogue, UserDefaults.standard.object(forKey: "preferDialogue") as? Bool ?? true,
+        if !subtitleChoiceMade, UserDefaults.standard.object(forKey: "preferDialogue") as? Bool ?? true,
            let track = subtitleTracks.first(where: {
                let name = $0.trackName.lowercased()
                return name.contains("english") && !name.contains("sign") && !name.contains("song")
            }) {
             track.isSelectedExclusively = true
-            selectedDialogue = true
+            subtitleChoiceMade = true
         }
         updateScreenAwake()
         TelepartySession.shared.ready(!loading && !failed && seekable)
@@ -417,6 +436,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         resetPictureInPicture()
         storePosition()
         url = nil
+        history = nil
         seekTarget = nil
         seekIssuedAt = nil
         pendingPosition = 0
@@ -428,42 +448,21 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     // MARK: - Resume position and duration
 
-    private func savedPosition(for url: URL) -> Double {
+    private func savedPosition(for history: PlaybackHistory) -> Double {
         guard UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true else { return 0 }
-        let positions = UserDefaults.standard.dictionary(forKey: "playbackPositions") as? [String: Double] ?? [:]
-        let position = positions[url.absoluteString] ?? 0
+        let position = history.value("playbackPositions")
         return (0.001..<0.97).contains(position) ? position : 0
     }
 
     private func storePosition() {
-        guard let url, UserDefaults.standard.object(forKey: "saveWatchHistory") as? Bool ?? true else { return }
-        var positions = UserDefaults.standard.dictionary(forKey: "playbackPositions") as? [String: Double] ?? [:]
-        positions[url.absoluteString] = lastPosition > 0.001 && lastPosition < 0.97 ? lastPosition : nil
-        UserDefaults.standard.set(positions, forKey: "playbackPositions")
-        if durationMilliseconds > 0 {
-            var durations = UserDefaults.standard.dictionary(forKey: "playbackDurations") as? [String: Double] ?? [:]
-            durations[url.absoluteString] = durationMilliseconds
-            UserDefaults.standard.set(durations, forKey: "playbackDurations")
-        }
+        history?.save(position: lastPosition, duration: durationMilliseconds, finished: finished)
     }
 
     // MARK: - Time formatting
 
-    static func formatTime(fromFraction fraction: Double, elapsedText: String, currentPosition: Double) -> String {
-        guard currentPosition > 0.005, let currentSeconds = parseSeconds(elapsedText) else {
-            return elapsedText
-        }
-        let total = currentSeconds / currentPosition
-        return formatSeconds(total * min(max(fraction, 0), 1))
-    }
-
-    static func parseSeconds(_ text: String) -> Double? {
-        let parts = text.split(separator: ":").compactMap { Double($0) }
-        switch parts.count {
-        case 2: return parts[0] * 60 + parts[1]
-        case 3: return parts[0] * 3600 + parts[1] * 60 + parts[2]
-        default: return nil
-        }
+    func scrubPreview(_ fraction: Double) -> String {
+        guard durationMilliseconds > 0, fraction.isFinite else { return elapsed }
+        return Self.formatSeconds(durationMilliseconds * min(max(fraction, 0), 1) / 1000)
     }
 
     static func formatSeconds(_ raw: Double) -> String {

@@ -45,7 +45,7 @@ extension PlayerScreen {
 
                     ScrollView {
                         LazyVStack(spacing: 2) {
-                            let list = sortedEpisodes.isEmpty ? [currentItem ?? item] : sortedEpisodes
+                            let list = episodes.isEmpty ? [currentItem ?? item] : episodes
                             ForEach(list) { ep in
                                 let isCurrent = ep.url == (currentItem ?? item).url
                                 Button {
@@ -56,12 +56,17 @@ extension PlayerScreen {
                                     scheduleControlsAutoHide()
                                 } label: {
                                     HStack(spacing: 10) {
-                                        Text(ep.title.withoutMediaExtension)
-                                            .font(.subheadline)
-                                            .fontWeight(isCurrent ? .medium : .regular)
-                                            .foregroundStyle(.white.opacity(isCurrent ? 1 : 0.75))
-                                            .lineLimit(3)
-                                            .multilineTextAlignment(.leading)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            if let season = ep.detail, !season.isEmpty {
+                                                Text(season).font(.caption).foregroundStyle(.secondary)
+                                            }
+                                            Text(ep.title.withoutMediaExtension)
+                                                .font(.subheadline)
+                                                .fontWeight(isCurrent ? .medium : .regular)
+                                                .foregroundStyle(.white.opacity(isCurrent ? 1 : 0.75))
+                                                .lineLimit(3)
+                                                .multilineTextAlignment(.leading)
+                                        }
                                         Spacer()
                                         if isCurrent {
                                             Image(systemName: "speaker.wave.2.fill")
@@ -102,34 +107,17 @@ extension PlayerScreen {
             selected.posterTitle = selected.posterTitle ?? item.posterTitle
         }
         currentItem = selected
-        playback.start(selected.url)
+        startVideo(selected.url)
         onEpisodeChange(selected)
     }
 
-    private var sortedEpisodes: [MediaItem] {
-        episodes.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    private func adjacentEpisode(_ offset: Int) -> MediaItem? {
+        let current = currentItem ?? item
+        guard let index = episodes.firstIndex(where: { $0.url == current.url }),
+              episodes.indices.contains(index + offset) else { return nil }
+        return episodes[index + offset]
     }
 
-    var previousEpisode: MediaItem? {
-        let current = currentItem ?? item
-        let sorted = sortedEpisodes
-        guard let index = sorted.firstIndex(where: { $0.url == current.url }), index > 0 else { return nil }
-        return sorted[index - 1]
-    }
-
-    var nextEpisode: MediaItem? {
-        let current = currentItem ?? item
-        let sorted = sortedEpisodes
-        guard let index = sorted.firstIndex(where: { $0.url == current.url }), index + 1 < sorted.count else { return nil }
-        let next = sorted[index + 1]
-        if let season = current.detail, !season.isEmpty, next.detail == season { return next }
-        // Require the same series name to avoid autoplaying an unrelated movie.
-        let pattern = #"(?i)(s\d{1,2}e\d{1,3}|episode\s*\d+|ep\s*\d+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: current.title, range: NSRange(current.title.startIndex..., in: current.title)),
-              let range = Range(match.range, in: current.title) else { return nil }
-        let prefix = current.title[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prefix.isEmpty, next.title.lowercased().hasPrefix(prefix.lowercased()) else { return nil }
-        return next
-    }
+    var previousEpisode: MediaItem? { adjacentEpisode(-1) }
+    var nextEpisode: MediaItem? { adjacentEpisode(1) }
 }

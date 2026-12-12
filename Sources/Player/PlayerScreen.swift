@@ -29,6 +29,7 @@ struct PlayerScreen: View {
     @State var isLandscape = false
     @AppStorage("landscapeAspect") private var landscapeAspect = VLCAspectOption.original.rawValue
     @AppStorage("showRemainingTime") var showRemainingTime = false
+    @State private var previousBrightness: CGFloat?
     @State private var brightness: Double = Double(UIScreen.main.brightness)
     @State private var volume: Double = Double(AVAudioSession.sharedInstance().outputVolume)
     @State private var showBrightnessHUD = false
@@ -72,8 +73,7 @@ struct PlayerScreen: View {
                 onDoubleTapRight: { handleDoubleTapSeek(Double(skipSeconds), isLeft: false) },
                 onTwoFingerTap: handleTwoFingerTap,
                 onBrightnessDrag: { value in
-                    brightness = value
-                    UIScreen.main.brightness = CGFloat(value)
+                    setBrightness(value)
                     flashSideHUD(isBrightness: true)
                 },
                 onVolumeDrag: { value in
@@ -96,7 +96,7 @@ struct PlayerScreen: View {
             if playback.failed {
                 VStack(spacing: 14) {
                     Text("The video couldn’t be played.")
-                    Button("Retry") { playback.start((currentItem ?? item).url) }
+                    Button("Retry") { startVideo((currentItem ?? item).url) }
                         .buttonStyle(.borderedProminent)
                         .tint(vlcOrange)
                 }
@@ -192,8 +192,7 @@ struct PlayerScreen: View {
                             value: Binding(
                                 get: { brightness },
                                 set: {
-                                    brightness = $0
-                                    UIScreen.main.brightness = CGFloat($0)
+                                    setBrightness($0)
                                     scheduleControlsAutoHide()
                                 }
                             )
@@ -266,7 +265,7 @@ struct PlayerScreen: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showAspectSheet)
         .sheet(isPresented: $searchSubtitle) {
             SubtitleSearchScreen(title: (currentItem ?? item).title) { url in
-                if playback.player.addPlaybackSlave(url, type: .subtitle, enforce: true) != 0 {
+                if !playback.attachSubtitle(url) {
                     subtitleError = "Couldn’t load the downloaded subtitle."
                 }
             }
@@ -283,7 +282,7 @@ struct PlayerScreen: View {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let copy = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
                 try FileManager.default.copyItem(at: url, to: copy)
-                if playback.player.addPlaybackSlave(copy, type: .subtitle, enforce: true) != 0 {
+                if !playback.attachSubtitle(copy) {
                     subtitleError = "Couldn’t load this subtitle file."
                 }
             } catch { subtitleError = error.localizedDescription }
@@ -298,24 +297,35 @@ struct PlayerScreen: View {
             playback.attachParty()
             let activeItem = currentItem ?? item
             if playback.currentURL != activeItem.url {
-                playback.start(activeItem.url)
+                startVideo(activeItem.url)
             }
             scheduleControlsAutoHide()
         }
         .task(id: roomEpisodeSource?.url) {
             let source = roomEpisodeSource ?? item
+            let candidates: [MediaItem]
             if let references = source.episodes {
-                episodes = references.map { MediaItem(title: $0.title, url: $0.url, detail: $0.season) }
+                let history = OfflineLibrary.shared.history(for: source.url)
+                candidates = references.compactMap { reference in
+                    guard !history.matches(reference.url) else { return nil }
+                    return MediaItem(title: reference.title, url: reference.url,
+                                     posterTitle: source.posterTitle, detail: reference.season)
+                }
             } else if source.url.isFileURL {
-                episodes = OfflineLibrary.shared.items
+                candidates = OfflineLibrary.shared.items
             } else {
                 let parent = MediaItem(title: "Episodes", url: source.url.deletingLastPathComponent(), kind: .directory)
-                let listing = try? await Catalog.listing(parent)
-                guard !Task.isCancelled else { return }
-                episodes = listing?.filter { $0.kind == .video } ?? []
+                candidates = (try? await Catalog.listing(parent)) ?? []
             }
+            guard !Task.isCancelled else { return }
+            episodes = EpisodePlaylist.ordered(for: source, among: candidates)
         }
         .onDisappear {
+            if let previousBrightness {
+                UIScreen.main.brightness = previousBrightness
+                brightness = Double(previousBrightness)
+                self.previousBrightness = nil
+            }
             if !playback.preservesBackgroundVideo {
                 applyOrientationMask(.portrait, request: true)
             }
@@ -344,9 +354,19 @@ struct PlayerScreen: View {
                 roomEpisodeSource = media
             }
             currentItem = media
-            if playback.currentURL != media.url { playback.start(media.url) }
+            if playback.currentURL != media.url { startVideo(media.url) }
             onEpisodeChange(media)
         }
+    }
+
+    func startVideo(_ url: URL) {
+        playback.start(url, history: OfflineLibrary.shared.history(for: url))
+    }
+
+    private func setBrightness(_ value: Double) {
+        if previousBrightness == nil { previousBrightness = UIScreen.main.brightness }
+        brightness = value
+        UIScreen.main.brightness = CGFloat(value)
     }
 
     private func handleSingleTap() {

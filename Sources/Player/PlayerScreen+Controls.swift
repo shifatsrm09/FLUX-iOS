@@ -68,7 +68,7 @@ extension PlayerScreen {
     var controls: some View {
         VStack(spacing: 6) {
             HStack {
-                Text(scrubbing ? Playback.formatTime(fromFraction: sliderPosition, elapsedText: playback.elapsed, currentPosition: playback.position) : playback.elapsed)
+                Text(scrubbing ? playback.scrubPreview(sliderPosition) : playback.elapsed)
                     .font(.system(size: 13, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(vlcOrange)
