@@ -30,7 +30,6 @@ struct PlayerScreen: View {
     @State var isLandscape = false
     @AppStorage("landscapeAspect") private var landscapeAspect = VLCAspectOption.original.rawValue
     @AppStorage("showRemainingTime") var showRemainingTime = false
-    @State private var previousBrightness: CGFloat?
     @State private var brightness: Double = Double(UIScreen.main.brightness)
     @State private var volume: Double = Double(AVAudioSession.sharedInstance().outputVolume)
     @State private var showBrightnessHUD = false
@@ -331,11 +330,6 @@ struct PlayerScreen: View {
             playlist = EpisodeQueue(EpisodePlaylist.ordered(for: source, among: candidates))
         }
         .onDisappear {
-            if let previousBrightness {
-                UIScreen.main.brightness = previousBrightness
-                brightness = Double(previousBrightness)
-                self.previousBrightness = nil
-            }
             if !playback.preservesBackgroundVideo {
                 applyOrientationMask(.portrait, request: true)
             }
@@ -375,7 +369,6 @@ struct PlayerScreen: View {
     }
 
     private func setBrightness(_ value: Double) {
-        if previousBrightness == nil { previousBrightness = UIScreen.main.brightness }
         brightness = value
         UIScreen.main.brightness = CGFloat(value)
     }
