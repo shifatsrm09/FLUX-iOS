@@ -14,7 +14,7 @@ extension PlayerScreen {
             .buttonStyle(.plain)
             .accessibilityLabel("Close player")
 
-            Text((currentItem ?? item).title.withoutMediaExtension)
+            MediaTitle(item: currentItem ?? item)
                 .font(.system(size: 15, weight: .regular))
                 .lineLimit(1)
                 .truncationMode(.tail)

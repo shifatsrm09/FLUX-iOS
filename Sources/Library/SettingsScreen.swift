@@ -148,6 +148,7 @@ private struct SubtitleSettings: View {
 }
 
 private struct BrowseSettings: View {
+    @AppStorage("mediaTitleNormalization") private var normalizeTitles = false
     @AppStorage("showContinueWatching") private var recent = true
     @AppStorage("showTopPicks") private var picks = true
     @AppStorage("posterLookup") private var lookup = true
@@ -157,6 +158,11 @@ private struct BrowseSettings: View {
             Section("Home screen") {
                 Toggle("Continue Watching", isOn: $recent)
                 Toggle("Top Picks", isOn: $picks)
+            }
+            Section {
+                Toggle("Media Title Normalization", isOn: $normalizeTitles)
+            } footer: {
+                Text("Shorten titles in Continue Watching, Library, Bookmarks and the player. Search results, Downloads and filenames keep their original names.")
             }
             Section {
                 Toggle("Find missing posters online", isOn: $lookup)

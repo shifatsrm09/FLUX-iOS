@@ -213,7 +213,10 @@ struct SearchCard: View {
             PosterArtwork(item: item)
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(compact ? item.title.withoutMediaExtension : item.title)
+            Group {
+                if compact { MediaTitle(item: item) }
+                else { Text(item.title) }
+            }
                 .font((compact ? Font.caption : .subheadline).weight(.semibold))
                 .lineLimit(compact ? 2 : 3, reservesSpace: true)
             Text(caption ?? item.detail ?? (folder ? "Folder" : item.url.pathExtension.uppercased()))

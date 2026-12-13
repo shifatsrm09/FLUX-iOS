@@ -57,10 +57,7 @@ extension PlayerScreen {
                                 } label: {
                                     HStack(spacing: 10) {
                                         VStack(alignment: .leading, spacing: 3) {
-                                            if let season = ep.detail, !season.isEmpty {
-                                                Text(season).font(.caption).foregroundStyle(.secondary)
-                                            }
-                                            Text(ep.title.withoutMediaExtension)
+                                            MediaTitle(item: ep, showSeason: true)
                                                 .font(.subheadline)
                                                 .fontWeight(isCurrent ? .medium : .regular)
                                                 .foregroundStyle(.white.opacity(isCurrent ? 1 : 0.75))

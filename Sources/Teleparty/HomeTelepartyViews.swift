@@ -49,7 +49,7 @@ struct TelepartyMiniPlayer: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.green)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(mini.title.withoutMediaExtension)
+                        MediaTitle(item: mini)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)

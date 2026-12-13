@@ -218,10 +218,10 @@ struct BrowseTab: View {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(continueWatching) { item in
                             Button { play(item) } label: {
-                                PosterCard(item: item)
+                                PosterCard(item: item, useMediaTitle: true)
                             }
                             .buttonStyle(.plain)
-                            .posterMenu(item: item, actions: actions)
+                            .posterMenu(item: item, useMediaTitle: true, actions: actions)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -328,13 +328,13 @@ struct BrowseTab: View {
 }
 
 private extension View {
-    func posterMenu(item: MediaItem, actions: @escaping (MediaItem) -> AnyView) -> some View {
+    func posterMenu(item: MediaItem, useMediaTitle: Bool = false, actions: @escaping (MediaItem) -> AnyView) -> some View {
         contentShape(.interaction, Rectangle())
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10))
             .contextMenu {
                 actions(item)
             } preview: {
-                PosterCard(item: item, flexible: true)
+                PosterCard(item: item, flexible: true, useMediaTitle: useMediaTitle)
                     .frame(width: 200)
                     .padding(12)
                     .background(Color(white: 0.08))
@@ -349,6 +349,7 @@ enum PosterGrid {
 struct PosterCard: View {
     let item: MediaItem
     var flexible = false
+    var useMediaTitle = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -367,7 +368,10 @@ struct PosterCard: View {
                 }
             }
             .clipShape(Rectangle())
-            Text(item.title.withoutMediaExtension)
+            Group {
+                if useMediaTitle { MediaTitle(item: item) }
+                else { Text(item.title.withoutMediaExtension) }
+            }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white)
                 .lineLimit(2)
