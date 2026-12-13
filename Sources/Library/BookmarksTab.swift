@@ -26,7 +26,7 @@ struct BookmarksTab: View {
                                     Button { play(item) } label: { SearchCard(item: item, folder: false, compact: true) }
                                 } else {
                                     NavigationLink {
-                                        CatalogFolder(item: item, play: play, actions: actions)
+                                        CatalogFolder(item: item, play: play, actions: actions, useMediaTitle: true)
                                     } label: { SearchCard(item: item, folder: true, compact: true) }
                                 }
                             }

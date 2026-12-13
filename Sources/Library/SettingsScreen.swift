@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsScreen: View {
     @ObservedObject var offline: OfflineLibrary
     let play: (MediaItem) -> Void
+    @AppStorage("mediaTitleNormalization") private var normalizeTitles = true
     @AppStorage("activeServer") private var server = MediaServer.dhaka.rawValue
     @AppStorage("subtitleLanguage") private var language = "en"
 
@@ -32,8 +33,12 @@ struct SettingsScreen: View {
                 NavigationLink { PlaybackSettings() } label: {
                     row("Playback", "play")
                 }
-                NavigationLink { SubtitleSettings() } label: {
-                    row("Subtitles", "captions.bubble", language.uppercased())
+                Toggle(isOn: $normalizeTitles) {
+                    row("Media Title Normalization", "textformat")
+                }
+                .accessibilityHint("Shortens media titles without changing filenames.")
+                NavigationLink { SubtitleAudioSettings() } label: {
+                    row("Subtitle & Audio", "captions.bubble", language.uppercased())
                 }
                 NavigationLink { BrowseSettings() } label: {
                     row("Browse", "rectangle.grid.2x2")
@@ -85,7 +90,6 @@ struct SettingsScreen: View {
 }
 
 private struct PlaybackSettings: View {
-    @AppStorage("preferEnglishAudio") private var englishAudio = true
     @AppStorage("autoplayNext") private var autoplay = true
     @AppStorage("resumePlayback") private var resume = true
     @AppStorage("defaultSpeed") private var speed = 1.0
@@ -106,9 +110,6 @@ private struct PlaybackSettings: View {
             } footer: {
                 Text("Teleparty uses the room’s position and plays at 1×.")
             }
-            Section("Audio") {
-                Toggle("Prefer English audio", isOn: $englishAudio)
-            }
             Section("Controls") {
                 Picker("Skip interval", selection: $skip) {
                     ForEach([5, 10, 15, 30], id: \.self) { Text("\($0) seconds").tag($0) }
@@ -123,7 +124,8 @@ private struct PlaybackSettings: View {
     }
 }
 
-private struct SubtitleSettings: View {
+private struct SubtitleAudioSettings: View {
+    @AppStorage("preferEnglishAudio") private var englishAudio = true
     @AppStorage("preferDialogue") private var dialogue = true
     @AppStorage("subtitleLanguage") private var language = "en"
     @AppStorage("subtitleAPIKey") private var key = ""
@@ -132,6 +134,7 @@ private struct SubtitleSettings: View {
         Form {
             Section("Embedded tracks") {
                 Toggle("Prefer English subtitles", isOn: $dialogue)
+                Toggle("Prefer English audio", isOn: $englishAudio)
             }
             Section {
                 TextField("Language code", text: $language)
@@ -143,12 +146,11 @@ private struct SubtitleSettings: View {
             } footer: {
                 Text("Use a language code such as en for English or bn for Bengali. You can change it for an individual search in the player.")
             }
-        }.navigationTitle("Subtitles").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("Subtitle & Audio").navigationBarTitleDisplayMode(.inline)
     }
 }
 
 private struct BrowseSettings: View {
-    @AppStorage("mediaTitleNormalization") private var normalizeTitles = false
     @AppStorage("showContinueWatching") private var recent = true
     @AppStorage("showTopPicks") private var picks = true
     @AppStorage("posterLookup") private var lookup = true
@@ -158,11 +160,6 @@ private struct BrowseSettings: View {
             Section("Home screen") {
                 Toggle("Continue Watching", isOn: $recent)
                 Toggle("Top Picks", isOn: $picks)
-            }
-            Section {
-                Toggle("Media Title Normalization", isOn: $normalizeTitles)
-            } footer: {
-                Text("Shorten titles in Continue Watching, Library, Bookmarks and the player. Search results, Downloads and filenames keep their original names.")
             }
             Section {
                 Toggle("Find missing posters online", isOn: $lookup)

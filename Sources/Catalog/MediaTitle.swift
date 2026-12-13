@@ -4,7 +4,7 @@ import SwiftUI
 struct MediaTitle: View {
     let item: MediaItem
     var showSeason = false
-    @AppStorage("mediaTitleNormalization") private var enabled = false
+    @AppStorage("mediaTitleNormalization") private var enabled = true
 
     var body: some View {
         let result = enabled ? MediaTitleFormatter.normalized(item) : nil
@@ -26,7 +26,7 @@ enum MediaTitleFormatter {
         pattern: #"(?i)(?:^|[\s\[\(\-])(?:(?:NF|AMZN|DSNP|HMAX|ATVP|HULU)\s+)?(?:\d{3,4}x\d{3,4}|(?:480|576|720|1080|1440|2160|4320)[pi]|[48]k\s+uhd|web[ -]?(?:dl|rip)|blu[ -]?ray|bd(?:rip|remux)|dvd(?:rip|scr)|hdtv|[xh][ .-]?26[45]|hevc|av1|hdr10\+?|(?:aac|ddp|dts|ac3)\s*\d\s*[01])(?=$|[\s\]\)\-])"#
     )
     private static let season = try? NSRegularExpression(
-        pattern: #"(?i)^(?:season|s)[ ._-]*(\d{1,2})(?![\p{L}\d])"#
+        pattern: #"(?i)^(?:season|s)[ ._:-]*(\d{1,2})(?![\p{L}\d])"#
     )
     private static let edges = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—|:"))
 
@@ -34,6 +34,16 @@ enum MediaTitleFormatter {
         text.replacingOccurrences(of: #"^[\s]*\[[^\]]+\]\s*"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"[\[(]\s*$"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: edges)
+    }
+
+    private static func cleanRelease(_ text: String) -> String {
+        guard let marker = release?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(marker.range, in: text) else { return text }
+        let base = String(text[..<range.lowerBound])
+        // Some releases put edition and language tags between the year and resolution.
+        return clean(base).replacingOccurrences(
+            of: #"(?i)(\((?:19|20)\d{2}\)|\b(?:19|20)\d{2}(?=\s+\(?(?:REMASTERED|Dual Audio|EXTENDED)\b))\s+.+$"#,
+            with: "$1", options: .regularExpression)
     }
 
     private static func seasonNumber(_ text: String) -> Int? {
@@ -47,8 +57,6 @@ enum MediaTitleFormatter {
         let text = raw.replacingOccurrences(of: #"[._\s]+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let whole = NSRange(text.startIndex..., in: text)
-        let marker = release?.firstMatch(in: text, range: whole)
-        let base = marker.flatMap { Range($0.range, in: text) }.map { String(text[..<$0.lowerBound]) } ?? text
         if let match = EpisodePlaylist.episode?.firstMatch(in: text, range: whole),
            let token = Range(match.range, in: text) {
             func number(_ index: Int) -> Int? {
@@ -58,16 +66,17 @@ enum MediaTitleFormatter {
             // Keep combined episodes and ambiguous identifiers intact.
             let tail = String(text[token.upperBound...])
             guard tail.first?.isLetter != true,
-                  tail.range(of: #"(?i)^\s*(?:-\s*\d+|[-+&]?\s*(?:s\d+)?e\d+)"#, options: .regularExpression) == nil,
+                  tail.range(of: #"(?i)^\s*(?:-\s*\d+|[-+&]?\s*(?:s\d+)?e(?:p(?:isode)?)?[ :_-]*\d+)"#, options: .regularExpression) == nil,
                   let episode = number(2) ?? number(4) else { return nil }
             let parent = (item.artworkSource ?? item.url).deletingLastPathComponent()
-            let folderSeason = seasonNumber(parent.lastPathComponent)
+            let folderSeason = seasonNumber(parent.lastPathComponent) ?? item.artworkParents?.first.flatMap { seasonNumber($0.title) }
             guard let season = number(1) ?? number(3) ?? seasonNumber(item.detail ?? "") ?? folderSeason else { return nil }
             let prefix = String(text[..<token.lowerBound])
-            var name = clean(prefix.count > base.count ? base : prefix)
+            var name = clean(cleanRelease(prefix))
             if name.isEmpty {
                 let folder = folderSeason == nil ? "" : parent.deletingLastPathComponent().lastPathComponent
-                name = clean((item.posterTitle ?? folder).replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression))
+                let show = item.posterTitle ?? item.artworkParents?.dropFirst().first?.title ?? folder
+                name = clean(cleanRelease(show.replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression)))
                 guard !["documents", "flux downloads", "downloads"].contains(name.lowercased()) else { return nil }
             }
             name = name.replacingOccurrences(of: #"(?i)\s+\((?:TV Series\s*)?(?:19|20)\d{2}[^)]*\)$"#, with: "", options: .regularExpression)
@@ -75,10 +84,15 @@ enum MediaTitleFormatter {
             return Result(title: name + String(format: " · S%02dE%02d", season, episode), episode: true)
         }
 
-        // A year or a number alone can be part of the actual movie title.
-        // Only remove a suffix when a known release marker follows the name.
-        guard marker != nil else { return nil }
-        let movie = clean(base)
+        let base = cleanRelease(text)
+        if item.kind != .video, let number = seasonNumber(base),
+           base.range(of: #"(?i)^(?:season|s)\s*\d{1,2}$"#, options: .regularExpression) != nil {
+            return Result(title: "Season \(number)", episode: false)
+        }
+        let movie = base.replacingOccurrences(
+            of: #"(?i)\s+\((?:TV |Web )?(?:Mini[ -]?)?Series\s+((?:19|20)\d{2})[^)]*\)$"#,
+            with: " ($1)", options: .regularExpression)
+        guard movie != text || (item.kind != .video && text != raw) else { return nil }
         guard movie.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
         return Result(title: movie, episode: false)
     }

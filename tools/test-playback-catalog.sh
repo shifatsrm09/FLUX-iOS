@@ -7,6 +7,7 @@ source tools/env.sh
     sed -n '/^struct PosterInfo {/,/^}/p' Sources/Catalog/PosterArtwork.swift
     sed -n '/^extension String {/,/^}/p' Sources/FLUXApp.swift
     sed 's/URLSession.shared.data(for: request)/fixture(request)/g' Sources/Catalog/{Catalog,Providers}.swift
+    sed -n '/^enum MediaTitleFormatter {/,/^}/p' Sources/Catalog/MediaTitle.swift
     cat Sources/Player/{EpisodePlaylist,PlaybackHistory,RefreshThrottle,EnglishTrack}.swift Sources/HomeMediaCache.swift
     sed -n '/^struct SearchRequest:/,/^struct SearchResultsView:/p' Sources/Library/ManagementScreens.swift | sed '$d'
     echo 'struct Preview { let durationMilliseconds: Double; let elapsed = "0:00"'
@@ -61,6 +62,32 @@ func fixture(_ request: URLRequest) async throws -> (Data, URLResponse) {
 func video(_ name: String, _ id: Int, _ season: String? = nil, _ series: String? = nil) -> MediaItem {
     MediaItem(title: name, url: URL(fileURLWithPath: "/FLUX Downloads/\(id).mkv"), posterTitle: series, detail: season)
 }
+func testTitles() throws {
+    let picks = Catalog.picks(for: .dhaka)
+    precondition(picks.count == 44)
+    for pick in picks {
+        let title = MediaTitleFormatter.normalized(pick)?.title ?? ""
+        precondition(!title.isEmpty && !title.contains("1080p"), pick.title)
+    }
+    precondition(MediaTitleFormatter.normalized(picks[0])?.title == "The Shawshank Redemption (1994)")
+    let show = MediaItem(title: "Dexter (TV Series 2006–2013) 1080p", url: URL(string:"https://example.org/show/")!, kind: .directory)
+    let season = MediaItem(title: "Season.02",url: URL(string:"https://example.org/s/")!,kind:.directory).withPosterParent(show)
+    let episode = MediaItem(title:"EP01.1080p.mkv", url:URL(string:"https://example.org/1.mkv")!).withPosterParent(season)
+    let saved = try JSONEncoder().encode([show,season,episode])
+    let bookmarks = HomeMediaCache().bookmarks(saved)
+    precondition(bookmarks.compactMap { MediaTitleFormatter.normalized($0)?.title } == ["Dexter (2006)", "Season 2", "Dexter · S02E01"])
+    precondition(bookmarks == [show,season,episode])
+    for name in ["Dexter.S1.Episode:1", "Dexter Season: 1 Episode: 01.mkv", "Dexter.S01.Ep%3A1.1080p.mkv"] {
+        let item = video(name, 1)
+        precondition(MediaTitleFormatter.normalized(item)?.title == "Dexter · S01E01", name)
+        precondition(item.title == name)
+    }
+    precondition(MediaTitleFormatter.normalized(video("Dexter.S1.Episode:1-Episode:2", 1)) == nil)
+    print("PASS: Dexter.S1.Episode:1 → Dexter · S01E01, encoded colon and combined episodes")
+    precondition(MediaTitleFormatter.normalized(video("2001 A Space Odyssey",1)) == nil)
+    print("PASS: all 44 Top Picks, saved series, season and episode labels, original bookmark data")
+}
+try testTitles()
 func testPlayback() throws {
     func track(_ name: String, _ language: String? = nil, selected: Bool = false) -> EnglishTrack {
         EnglishTrack(name: name, language: language, selected: selected)

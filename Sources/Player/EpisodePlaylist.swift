@@ -3,7 +3,7 @@ import Foundation
 // Build one ordered list for the sidebar, both transport buttons and autoplay.
 enum EpisodePlaylist {
     static let episode = try? NSRegularExpression(
-        pattern: #"(?i)(?<![\p{L}\d])(?:(?:s(?:eason)?[ ._-]*(\d{1,2})[ ._-]*)?e(?:p(?:isode)?)?[ ._-]*(\d{1,3})|(\d{1,2})x(\d{1,3}))(?!\d)"#
+        pattern: #"(?i)(?<![\p{L}\d])(?:(?:s(?:eason)?[ ._:-]*(\d{1,2})[ ._:-]*)?e(?:p(?:isode)?)?[ ._:-]*(\d{1,3})|(\d{1,2})x(\d{1,3}))(?!\d)"#
     )
 
     private struct Entry {
@@ -37,7 +37,7 @@ enum EpisodePlaylist {
         // Number-only names can be grouped inside a known series folder, never
         // across the flat Downloads directory where unrelated files coexist.
         let scoped = !current.url.isFileURL || parent.lastPathComponent.range(
-            of: #"(?i)^(season|s)[ ._-]*\d+$"#, options: .regularExpression
+            of: #"(?i)^(season|s)[ ._:-]*\d+$"#, options: .regularExpression
         ) != nil
         var seen: Set<URL> = [current.url]
         var entries = [anchor]

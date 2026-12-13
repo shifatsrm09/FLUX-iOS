@@ -221,7 +221,7 @@ struct BrowseTab: View {
                                 PosterCard(item: item, useMediaTitle: true)
                             }
                             .buttonStyle(.plain)
-                            .posterMenu(item: item, useMediaTitle: true, actions: actions)
+                            .posterMenu(item: item, actions: actions)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -249,7 +249,7 @@ struct BrowseTab: View {
                                 if item.kind == .video { play(item) }
                                 else { openBrowseFolder(item) }
                             } label: {
-                                PosterCard(item: item, flexible: true)
+                                PosterCard(item: item, flexible: true, useMediaTitle: true)
                             }
                             .buttonStyle(.plain)
                             .posterMenu(item: item, actions: actions)
@@ -318,23 +318,26 @@ struct BrowseTab: View {
     }
 
     private func categories(_ title: String, _ categories: [Catalog.Category], kind: MediaItem.Kind) -> some View {
-        Section(title) {
+        Section {
             ForEach(categories) { category in
                 let item = MediaItem(title: category.name, url: category.url, kind: kind, detail: category.group)
                 CategoryRow(item: item, actions: actions, openFolder: openBrowseFolder)
             }
+        } header: {
+            Text(title)
+                .padding(.top, server == .dhaka ? 12 : 0)
         }
     }
 }
 
 private extension View {
-    func posterMenu(item: MediaItem, useMediaTitle: Bool = false, actions: @escaping (MediaItem) -> AnyView) -> some View {
+    func posterMenu(item: MediaItem, actions: @escaping (MediaItem) -> AnyView) -> some View {
         contentShape(.interaction, Rectangle())
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10))
             .contextMenu {
                 actions(item)
             } preview: {
-                PosterCard(item: item, flexible: true, useMediaTitle: useMediaTitle)
+                PosterCard(item: item, flexible: true, useMediaTitle: true)
                     .frame(width: 200)
                     .padding(12)
                     .background(Color(white: 0.08))

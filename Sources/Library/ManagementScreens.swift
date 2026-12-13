@@ -154,6 +154,7 @@ struct CatalogCards: View {
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
     let openFolder: ((MediaItem) -> Void)?
+    var useMediaTitle = false
 
     var body: some View {
         let folders = items.filter { $0.kind != .video }
@@ -176,13 +177,13 @@ struct CatalogCards: View {
                 let folder = item.kind != .video
                 Group {
                     if !folder {
-                        Button { play(item) } label: { PosterCard(item: item, flexible: true) }
+                        Button { play(item) } label: { PosterCard(item: item, flexible: true, useMediaTitle: useMediaTitle) }
                     } else if let openFolder {
-                        Button { openFolder(item) } label: { PosterCard(item: item, flexible: true) }
+                        Button { openFolder(item) } label: { PosterCard(item: item, flexible: true, useMediaTitle: useMediaTitle) }
                     } else {
                         NavigationLink {
-                            CatalogFolder(item: item, play: play, actions: actions)
-                        } label: { PosterCard(item: item, flexible: true) }
+                            CatalogFolder(item: item, play: play, actions: actions, useMediaTitle: useMediaTitle)
+                        } label: { PosterCard(item: item, flexible: true, useMediaTitle: useMediaTitle) }
                     }
                 }
                 .buttonStyle(.plain)
@@ -192,7 +193,7 @@ struct CatalogCards: View {
                 .contextMenu {
                     actions(item)
                 } preview: {
-                    PosterCard(item: item, flexible: true)
+                    PosterCard(item: item, flexible: true, useMediaTitle: useMediaTitle)
                         .frame(width: 200)
                         .padding(12)
                         .background(Color(white: 0.08))

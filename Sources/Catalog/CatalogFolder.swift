@@ -31,6 +31,8 @@ struct CatalogFolder: View {
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
     var openFolder: ((MediaItem) -> Void)? = nil
+    var useMediaTitle = false
+    @AppStorage("mediaTitleNormalization") private var normalizeTitles = true
     @State private var items: [MediaItem]?
     @State private var error = false
     @State private var query = ""
@@ -54,7 +56,7 @@ struct CatalogFolder: View {
                         }
                         CatalogCards(items: matches, play: { selected in
                             playVideo(selected, among: items)
-                        }, actions: actions, openFolder: openFolder)
+                        }, actions: actions, openFolder: openFolder, useMediaTitle: useMediaTitle)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
@@ -66,7 +68,7 @@ struct CatalogFolder: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle(item.title)
+        .navigationTitle(useMediaTitle && normalizeTitles ? (MediaTitleFormatter.normalized(item)?.title ?? item.title) : item.title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: item.url) { if items == nil { await load() } }
     }
