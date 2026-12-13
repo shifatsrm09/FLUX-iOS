@@ -410,8 +410,9 @@ struct PlayerScreen: View {
 
     private func handleTwoFingerTap() {
         guard !locked else { return }
+        let wasPlaying = playback.isMediaPlaying()
         playback.toggle()
-        showCenterHUD(playback.playing ? "Paused" : "Playing")
+        showCenterHUD(wasPlaying ? "Paused" : "Playing")
     }
 
     private func flashSideHUD(isBrightness: Bool) {
