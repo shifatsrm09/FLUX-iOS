@@ -19,7 +19,7 @@ struct PlayerScreen: View {
     @State var showTelepartySidebar = false
     @State var showAudioSubSheet = false
     @State var showAspectSheet = false
-    @State var showMoreSheet = false
+    @State var showOptions = false
     @State private var subtitleError: String?
     @State var locked = false
     @State private var unlockHintID: UUID?
@@ -255,6 +255,12 @@ struct PlayerScreen: View {
             if showPlaylist {
                 episodeSidebar
             }
+            if showOptions {
+                PlaybackOptionsSidebar(playback: playback, speed: $speed, inParty: party.active) {
+                    showOptions = false
+                    scheduleControlsAutoHide()
+                }
+            }
             if showTelepartySidebar {
                 telepartySidebar
             }
@@ -268,6 +274,7 @@ struct PlayerScreen: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showPlaylist)
+        .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showOptions)
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showTelepartySidebar)
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showAudioSubSheet)
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showAspectSheet)
@@ -277,9 +284,6 @@ struct PlayerScreen: View {
                     subtitleError = "Couldn’t load the downloaded subtitle."
                 }
             }
-        }
-        .sheet(isPresented: $showMoreSheet, onDismiss: { scheduleControlsAutoHide() }) {
-            playerSettings
         }
         .fileImporter(isPresented: $importSubtitle, allowedContentTypes: [.data]) { result in
             do {
@@ -342,7 +346,7 @@ struct PlayerScreen: View {
             playback.refresh(periodic: true)
             let rate = party.active ? 1 : speed
             if playback.playing && playback.player.rate != rate { playback.player.rate = rate }
-            if autoplayNext && (!party.active || party.isHost) && playback.finished, let next = nextEpisode {
+            if autoplayNext && (!party.active || party.isHost) && playback.finished && !playback.sleepStopped, let next = nextEpisode {
                 playEpisode(next)
             }
         }
@@ -440,7 +444,7 @@ struct PlayerScreen: View {
 
     func scheduleControlsAutoHide() {
         hideControlsWorkItem?.cancel()
-        let anySheetOpen = showPlaylist || showTelepartySidebar || showAudioSubSheet || showAspectSheet || showMoreSheet || searchSubtitle || importSubtitle
+        let anySheetOpen = showPlaylist || showTelepartySidebar || showAudioSubSheet || showAspectSheet || showOptions || searchSubtitle || importSubtitle
         guard controlsTimeout > 0, playback.playing, !scrubbing, !locked, !anySheetOpen else { return }
         let item = DispatchWorkItem {
             withAnimation(.easeInOut(duration: 0.25)) {

@@ -40,6 +40,43 @@ enum VLCAspectOption: String, CaseIterable, Identifiable {
 
 final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     static let shared = Playback()
+    @Published private(set) var equalizerPreset: Int?
+    @Published private(set) var sleepTimer: SleepTimer = .off
+    private var sleepWork: DispatchWorkItem?
+    private(set) var sleepStopped = false
+
+    enum SleepTimer: Equatable {
+        case off
+        case minutes(Int, until: Date)
+        case endOfTrack
+    }
+
+    func setEqualizer(_ index: Int?) {
+        let presets = VLCAudioEqualizer.presets
+        if let index {
+            guard presets.indices.contains(index) else { return }
+            player.equalizer = VLCAudioEqualizer(preset: presets[index])
+        } else {
+            player.equalizer = nil
+        }
+        equalizerPreset = index
+    }
+
+    func setSleepTimer(_ timer: SleepTimer) {
+        sleepWork?.cancel()
+        sleepWork = nil
+        sleepTimer = timer
+        guard case let .minutes(_, deadline) = timer else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.sleepTimer == timer else { return }
+            self.setSleepTimer(.off)
+            guard self.currentURL != nil else { return }
+            self.sleepStopped = true
+            if !self.finished { self.pauseForBackground() }
+        }
+        sleepWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline.timeIntervalSinceNow), execute: work)
+    }
     @Published private(set) var aspectOption: VLCAspectOption = .original
 
     private var preferenceKeys: (scope: String, video: String)?
@@ -119,7 +156,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     func applicationPhaseChanged(_ phase: ScenePhase) {
         backgroundPause?.cancel()
         if currentURL != nil { updateScreenAwake(rescan: true) }
-        if phase == .active, TelepartySession.shared.active {
+        if phase == .active, TelepartySession.shared.active, !sleepStopped {
             TelepartySession.shared.resumeConnection()
             // The mini-player has no full-screen timer to trigger alignment.
             refresh()
@@ -250,6 +287,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var openingSince = Date()
 
     func start(_ url: URL, history: PlaybackHistory, keys: (scope: String, video: String), landscape: Bool) {
+        if self.url != url && sleepTimer == .endOfTrack { setSleepTimer(.off) }
+        if sleepStopped && TelepartySession.shared.active { TelepartySession.shared.resumeConnection() }
+        sleepStopped = false
         if self.url != nil { storePosition() }
         resetPictureInPicture()
         self.url = url
@@ -291,6 +331,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         failed = false
         loading = true
         player.media = VLCMedia(url: url)
+        if let equalizerPreset { setEqualizer(equalizerPreset) }
         aspectOption.apply(to: player)
         player.play()
         TelepartySession.shared.opened(MediaItem(title: url.lastPathComponent, url: url))
@@ -317,6 +358,14 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     func toggle() {
+        if sleepStopped && !finished {
+            sleepStopped = false
+            if TelepartySession.shared.active {
+                TelepartySession.shared.resumeConnection()
+                refresh()
+                return
+            }
+        }
         if isRunning {
             pause()
         } else if player.state == .stopped, let url, let history, let preferenceKeys {
@@ -491,6 +540,10 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 lastPosition = position
             }
             if state == .stopped && lastPosition >= 0.97 && !finished {
+                if sleepTimer == .endOfTrack {
+                    sleepStopped = true
+                    setSleepTimer(.off)
+                }
                 finished = true
                 storePosition()
                 lastPosition = 0
@@ -584,6 +637,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     func stop() {
+        setSleepTimer(.off)
+        sleepStopped = false
         guard url != nil else { return }
         resetPictureInPicture()
         storePosition()

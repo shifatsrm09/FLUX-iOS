@@ -50,7 +50,7 @@ extension PlayerScreen {
 
                 Button {
                     hideControlsWorkItem?.cancel()
-                    showMoreSheet = true
+                    showOptions = true
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 19, weight: .semibold))
