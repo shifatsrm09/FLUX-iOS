@@ -123,8 +123,15 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var pipSeekCompletion: (() -> Void)?
     private var pipSeekTimeout: DispatchWorkItem?
 
+    private var backgroundPlayEnabled: Bool {
+        UserDefaults.standard.object(forKey: "backgroundPlay") as? Bool ?? true
+    }
+
     var preservesBackgroundVideo: Bool {
-        pictureInPictureActive || (UIApplication.shared.applicationState != .active && pictureInPictureController != nil && player.isPlaying)
+        if pictureInPictureActive { return true }
+        guard UIApplication.shared.applicationState != .active, currentURL != nil else { return false }
+        return (backgroundPlayEnabled && !pauseRequested && (playing || player.isPlaying || loading))
+            || (pictureInPictureController != nil && player.isPlaying)
     }
 
     func preparePictureInPicture(_ controller: any VLCPictureInPictureWindowControlling) {
@@ -146,7 +153,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                     if UIApplication.shared.applicationState == .active {
                         self.videoView.restoreInlineLayout()
                     }
-                    if UIApplication.shared.applicationState == .background { self.pauseForBackground() }
+                    if UIApplication.shared.applicationState == .background && !self.backgroundPlayEnabled {
+                        self.pauseForBackground()
+                    }
                 }
             }
         }
@@ -171,11 +180,13 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
         guard phase == .background, currentURL != nil else { return }
         storePosition()
+        guard !backgroundPlayEnabled else { return }
         // Let iOS complete automatic PiP before applying the non-PiP pause policy.
         let generation = pictureInPictureGeneration
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.pictureInPictureGeneration == generation,
-                  UIApplication.shared.applicationState == .background, !self.pictureInPictureActive else { return }
+                  UIApplication.shared.applicationState == .background, !self.pictureInPictureActive,
+                  !self.backgroundPlayEnabled else { return }
             self.pauseForBackground()
         }
         backgroundPause = work

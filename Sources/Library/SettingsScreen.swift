@@ -90,6 +90,7 @@ struct SettingsScreen: View {
 }
 
 private struct PlaybackSettings: View {
+    @AppStorage("backgroundPlay") private var backgroundPlay = true
     @AppStorage("autoplayNext") private var autoplay = true
     @AppStorage("resumePlayback") private var resume = true
     @AppStorage("defaultSpeed") private var speed = 1.0
@@ -99,6 +100,11 @@ private struct PlaybackSettings: View {
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Background Play", isOn: $backgroundPlay)
+            } footer: {
+                Text("Keep audio playing when you lock your screen or switch apps. Picture in Picture works independently.")
+            }
             Section {
                 Toggle("Resume where I left off", isOn: $resume)
                 Toggle("Autoplay next episode", isOn: $autoplay)
