@@ -35,19 +35,6 @@ extension PlayerScreen {
                 Button {
                     hideControlsWorkItem?.cancel()
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
-                        showPlaylist.toggle()
-                    }
-                } label: {
-                    VLCPlaylistIcon()
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Playlist")
-
-                Button {
-                    hideControlsWorkItem?.cancel()
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
                         showTelepartySidebar.toggle()
                     }
                 } label: {
@@ -60,6 +47,18 @@ extension PlayerScreen {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Teleparty")
+
+                Button {
+                    hideControlsWorkItem?.cancel()
+                    showMoreSheet = true
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 19, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("More playback options")
             }
         }
         .foregroundStyle(.white)
@@ -213,15 +212,16 @@ extension PlayerScreen {
 
                     Button {
                         hideControlsWorkItem?.cancel()
-                        showMoreSheet = true
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                            showPlaylist.toggle()
+                        }
                     } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 19, weight: .semibold))
+                        VLCPlaylistIcon()
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("More playback options")
+                    .accessibilityLabel("Playlist")
                 }
             }
             .foregroundStyle(.white)

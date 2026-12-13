@@ -143,6 +143,7 @@ struct VLCLockIcon: View {
         Image(systemName: "lock")
             .font(.system(size: 18, weight: .regular))
             .foregroundStyle(.white)
+            .scaleEffect(x: 1.08, y: 1)
     }
 }
 

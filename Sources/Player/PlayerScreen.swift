@@ -235,7 +235,7 @@ struct PlayerScreen: View {
                         } label: {
                             VLCLockIcon()
                                 .frame(width: 40, height: 40)
-                                .background(.black.opacity(0.55), in: Circle())
+                                .contentShape(Circle())
                         }
                         .accessibilityLabel("Unlock playback controls and rotation")
                         Spacer()
