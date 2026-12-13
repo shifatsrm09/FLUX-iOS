@@ -107,7 +107,7 @@ extension PlayerScreen {
             selected.posterTitle = selected.posterTitle ?? item.posterTitle
         }
         currentItem = selected
-        startVideo(selected.url)
+        startVideo(selected)
         onEpisodeChange(selected)
     }
 

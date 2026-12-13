@@ -28,7 +28,6 @@ struct PlayerScreen: View {
     @AppStorage("controlsTimeout") private var controlsTimeout = 4
     var aspectOption: VLCAspectOption { playback.aspectOption }
     @State var isLandscape = false
-    @AppStorage("landscapeAspect") private var landscapeAspect = VLCAspectOption.original.rawValue
     @AppStorage("showRemainingTime") var showRemainingTime = false
     @State private var brightness: Double = Double(UIScreen.main.brightness)
     @State private var volume: Double = Double(AVAudioSession.sharedInstance().outputVolume)
@@ -98,7 +97,7 @@ struct PlayerScreen: View {
                     Text("The video couldn’t be played.")
                         .font(.subheadline.weight(.medium))
                         .shadow(color: .black, radius: 3)
-                    Button { startVideo((currentItem ?? item).url) } label: {
+                    Button { startVideo(currentItem ?? item) } label: {
                         Label("Retry", systemImage: "arrow.clockwise")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.black)
@@ -287,11 +286,7 @@ struct PlayerScreen: View {
                 let url = try result.get()
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
-                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("FLUX Subtitles", isDirectory: true)
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let copy = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
-                try FileManager.default.copyItem(at: url, to: copy)
-                if !playback.attachSubtitle(copy) {
+                if !playback.attachSubtitle(url) {
                     subtitleError = "Couldn’t load this subtitle file."
                 }
             } catch { subtitleError = error.localizedDescription }
@@ -306,7 +301,7 @@ struct PlayerScreen: View {
             playback.attachParty()
             let activeItem = currentItem ?? item
             if playback.currentURL != activeItem.url {
-                startVideo(activeItem.url)
+                startVideo(activeItem)
             }
             scheduleControlsAutoHide()
         }
@@ -359,13 +354,16 @@ struct PlayerScreen: View {
                 roomEpisodeSource = media
             }
             currentItem = media
-            if playback.currentURL != media.url { startVideo(media.url) }
+            if playback.currentURL != media.url { startVideo(media) }
             onEpisodeChange(media)
         }
     }
 
-    func startVideo(_ url: URL) {
-        playback.start(url, history: OfflineLibrary.shared.history(for: url))
+    func startVideo(_ media: MediaItem) {
+        let library = OfflineLibrary.shared
+        let history = library.history(for: media.url)
+        let keys = library.playbackKeys(for: media, history: history)
+        playback.start(media.url, history: history, keys: keys, landscape: isLandscape)
     }
 
     private func setBrightness(_ value: Double) {
@@ -453,10 +451,8 @@ struct PlayerScreen: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(controlsTimeout), execute: item)
     }
 
-    // A portrait fit is temporary. Only explicit landscape selections are saved.
     func chooseAspect(_ option: VLCAspectOption) {
-        if isLandscape { landscapeAspect = option.rawValue }
-        playback.selectAspect(option)
+        playback.chooseAspect(option, landscape: isLandscape)
     }
 
     private func updateAspect(for size: CGSize, initial: Bool = false) {
@@ -468,9 +464,7 @@ struct PlayerScreen: View {
         let landscape = destination.width > destination.height
         guard initial || landscape != isLandscape else { return }
         isLandscape = landscape
-        let saved = VLCAspectOption(rawValue: landscapeAspect) ?? .original
-        let target: VLCAspectOption = landscape ? saved : .original
-        if playback.aspectOption != target { playback.selectAspect(target) }
+        playback.restoreAspect(landscape: landscape)
     }
 
     private var playerScene: UIWindowScene? {

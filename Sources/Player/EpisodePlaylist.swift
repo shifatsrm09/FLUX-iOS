@@ -2,7 +2,7 @@ import Foundation
 
 // Build one ordered list for the sidebar, both transport buttons and autoplay.
 enum EpisodePlaylist {
-    private static let episode = try? NSRegularExpression(
+    static let episode = try? NSRegularExpression(
         pattern: #"(?i)(?<![\p{L}\d])(?:(?:s(?:eason)?[ ._-]*(\d{1,2})[ ._-]*)?e(?:p(?:isode)?)?[ ._-]*(\d{1,3})|(\d{1,2})x(\d{1,3}))(?!\d)"#
     )
 

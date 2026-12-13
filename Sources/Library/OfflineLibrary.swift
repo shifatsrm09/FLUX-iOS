@@ -320,6 +320,17 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         return records.firstIndex { Catalog.circleStreamURL($0.item.url) == normalized }
     }
 
+    func playbackKeys(for item: MediaItem, history: PlaybackHistory) -> (scope: String, video: String) {
+        let record = downloadIndex(for: item.url).map { records[$0] }
+        var metadata = item
+        if let record {
+            metadata.detail = metadata.detail ?? record.item.detail
+            metadata.posterTitle = metadata.posterTitle ?? record.item.posterTitle
+        }
+        return (PlaybackPreferences.key(for: metadata, source: history.source, localID: record?.id),
+                PlaybackPreferences.videoID(history.source, localID: record?.id))
+    }
+
     func history(for url: URL) -> PlaybackHistory {
         guard let index = downloadIndex(for: url), !records[index].item.url.isFileURL else {
             return PlaybackHistory(source: url)

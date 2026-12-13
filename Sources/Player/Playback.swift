@@ -42,7 +42,31 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     static let shared = Playback()
     @Published private(set) var aspectOption: VLCAspectOption = .original
 
-    func selectAspect(_ option: VLCAspectOption) {
+    private var preferenceKeys: (scope: String, video: String)?
+    private var pendingExternalSubtitle: URL?
+    private var preferences = PlaybackPreferences()
+    private var landscapeMode = false
+
+    private func savePreferences() {
+        if let preferenceKeys { preferences.save(preferenceKeys.scope) }
+    }
+
+    func chooseAspect(_ option: VLCAspectOption, landscape: Bool) {
+        if landscape { preferences.landscape = option.rawValue }
+        else { preferences.portrait = option.rawValue }
+        savePreferences()
+        restoreAspect(landscape: landscape)
+    }
+
+    private func savedAspect(landscape: Bool) -> VLCAspectOption {
+        let raw = landscape ? preferences.landscape : preferences.portrait
+        return raw.flatMap(VLCAspectOption.init(rawValue:)) ?? .original
+    }
+
+    func restoreAspect(landscape: Bool) {
+        landscapeMode = landscape
+        let option = savedAspect(landscape: landscape)
+        guard option != aspectOption else { return }
         aspectOption = option
         option.apply(to: player)
         videoView.updateVideoGeometry(size: player.videoSize, aspectRatio: player.videoAspectRatio,
@@ -225,11 +249,18 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     private var openingSince = Date()
 
-    func start(_ url: URL, history: PlaybackHistory) {
+    func start(_ url: URL, history: PlaybackHistory, keys: (scope: String, video: String), landscape: Bool) {
         if self.url != nil { storePosition() }
         resetPictureInPicture()
         self.url = url
         self.history = history
+        preferenceKeys = keys
+        preferences = PlaybackPreferences.load(keys.scope)
+        pendingExternalSubtitle = (preferences.externalSubtitles?[keys.video]).map {
+            PlaybackPreferences.subtitleDirectory.appendingPathComponent($0)
+        }
+        landscapeMode = landscape
+        aspectOption = savedAspect(landscape: landscape)
         partyPausedTime = nil
         finished = false
         audioTracks = []
@@ -288,8 +319,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     func toggle() {
         if isRunning {
             pause()
-        } else if player.state == .stopped, let url, let history {
-            start(url, history: history)
+        } else if player.state == .stopped, let url, let history, let preferenceKeys {
+            start(url, history: history, keys: preferenceKeys, landscape: landscapeMode)
         } else {
             let resumeTime = milliseconds
             partyPausedTime = nil
@@ -352,21 +383,59 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
     }
 
-    func selectAudio(_ track: VLCMediaPlayer.Track) {
+    func selectAudio(_ index: Int) {
+        guard audioTracks.indices.contains(index),
+              let choice = TrackChoice(index: index, tracks: audioSignature) else { return }
+        preferences.audio = choice
+        savePreferences()
         audioChoiceMade = true
-        track.isSelectedExclusively = true
+        audioTracks[index].isSelectedExclusively = true
         refresh()
     }
 
-    func selectSubtitle(_ track: VLCMediaPlayer.Track?) {
+    func selectSubtitle(_ index: Int?) {
+        if let index {
+            guard subtitleTracks.indices.contains(index),
+                  let choice = TrackChoice(index: index, tracks: subtitleSignature) else { return }
+            preferences.subtitle = choice
+        } else {
+            preferences.subtitle = nil
+        }
+        preferences.subtitlesOff = index == nil
+        pendingExternalSubtitle = nil
+        replaceExternalSubtitle(with: nil)
+        savePreferences()
         subtitleChoiceMade = true
-        if let track { track.isSelectedExclusively = true }
+        if let index { subtitleTracks[index].isSelectedExclusively = true }
         else { player.deselectAllTextTracks() }
         refresh()
     }
 
+    private func replaceExternalSubtitle(with filename: String?) {
+        guard let id = preferenceKeys?.video else { return }
+        var files = preferences.externalSubtitles ?? [:]
+        if let previous = files[id], previous != filename {
+            try? FileManager.default.removeItem(at: PlaybackPreferences.subtitleDirectory.appendingPathComponent(previous))
+        }
+        files[id] = filename
+        preferences.externalSubtitles = files
+    }
+
     func attachSubtitle(_ url: URL) -> Bool {
-        guard player.addPlaybackSlave(url, type: .subtitle, enforce: true) == 0 else { return false }
+        guard preferenceKeys != nil else { return false }
+        let folder = PlaybackPreferences.subtitleDirectory
+        let copy = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: copy)
+        } catch { return false }
+        guard player.addPlaybackSlave(copy, type: .subtitle, enforce: true) == 0 else {
+            try? FileManager.default.removeItem(at: copy)
+            return false
+        }
+        pendingExternalSubtitle = nil
+        replaceExternalSubtitle(with: copy.lastPathComponent)
+        savePreferences()
         subtitleChoiceMade = true
         return true
     }
@@ -446,6 +515,13 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     private func refreshTracks() {
+        if let external = pendingExternalSubtitle, player.state == .playing || player.state == .paused {
+            pendingExternalSubtitle = nil
+            if FileManager.default.fileExists(atPath: external.path),
+               player.addPlaybackSlave(external, type: .subtitle, enforce: true) == 0 {
+                subtitleChoiceMade = true
+            }
+        }
         let audio = player.audioTracks
         let subtitles = player.textTracks
         func describe(_ track: VLCMediaPlayer.Track) -> EnglishTrack {
@@ -458,19 +534,29 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         if audioSignature != audioState {
             audioSignature = audioState
             audioTracks = audio
-            if !audioChoiceMade, audio.count > 1,
-               UserDefaults.standard.object(forKey: "preferEnglishAudio") as? Bool ?? true,
-               let index = EnglishTrack.preferred(in: audioState), !audioState[index].selected {
-                audio[index].isSelectedExclusively = true
+            if !audioChoiceMade, audio.count > 1 {
+                let automatic = UserDefaults.standard.object(forKey: "preferEnglishAudio") as? Bool ?? true
+                let target = preferences.audio?.match(in: audioState)
+                    ?? (automatic ? EnglishTrack.preferred(in: audioState) : nil)
+                if let target, !audioState[target].selected {
+                    audio[target].isSelectedExclusively = true
+                }
             }
         }
         if subtitleSignature != subtitleState {
             subtitleSignature = subtitleState
             subtitleTracks = subtitles
-            if !subtitleChoiceMade,
-               UserDefaults.standard.object(forKey: "preferDialogue") as? Bool ?? true,
-               let index = EnglishTrack.preferred(in: subtitleState), !subtitleState[index].selected {
-                subtitles[index].isSelectedExclusively = true
+            if !subtitleChoiceMade {
+                if preferences.subtitlesOff {
+                    if subtitleState.contains(where: { $0.selected }) { player.deselectAllTextTracks() }
+                } else {
+                    let automatic = UserDefaults.standard.object(forKey: "preferDialogue") as? Bool ?? true
+                    let target = preferences.subtitle?.match(in: subtitleState)
+                        ?? (automatic ? EnglishTrack.preferred(in: subtitleState) : nil)
+                    if let target, !subtitleState[target].selected {
+                        subtitles[target].isSelectedExclusively = true
+                    }
+                }
             }
         }
     }

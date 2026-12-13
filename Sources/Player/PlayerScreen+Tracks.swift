@@ -52,7 +52,7 @@ extension PlayerScreen {
                                     VStack(spacing: 2) {
                                         ForEach(Array(playback.audioTracks.enumerated()), id: \.offset) { entry in
                                             Button {
-                                                playback.selectAudio(entry.element)
+                                                playback.selectAudio(entry.offset)
                                             } label: {
                                                 HStack {
                                                     Text(entry.element.trackName)
@@ -110,7 +110,7 @@ extension PlayerScreen {
 
                                     ForEach(Array(playback.subtitleTracks.enumerated()), id: \.offset) { entry in
                                         Button {
-                                            playback.selectSubtitle(entry.element)
+                                            playback.selectSubtitle(entry.offset)
                                         } label: {
                                             HStack {
                                                 Text(entry.element.trackName)
