@@ -95,6 +95,7 @@ private struct PlaybackSettings: View {
     @AppStorage("resumePlayback") private var resume = true
     @AppStorage("defaultSpeed") private var speed = 1.0
     @AppStorage("skipSeconds") private var skip = 10
+    @AppStorage("lockRotationOnly") var lockRotationOnly = false
     @AppStorage("controlsTimeout") private var timeout = 4
     @AppStorage("showRemainingTime") private var remaining = false
 
@@ -117,6 +118,10 @@ private struct PlaybackSettings: View {
                 Text("Teleparty uses the room’s position and plays at 1×.")
             }
             Section("Controls") {
+                Picker("Lock Behavior", selection: $lockRotationOnly) {
+                    Text("Default").tag(false)
+                    Text("Only Rotation").tag(true)
+                }
                 Picker("Skip interval", selection: $skip) {
                     ForEach([5, 10, 15, 30], id: \.self) { Text("\($0) seconds").tag($0) }
                 }

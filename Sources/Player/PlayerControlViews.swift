@@ -139,8 +139,10 @@ struct VLCPlaylistIcon: View {
 }
 
 struct VLCLockIcon: View {
+    var filled = false
+
     var body: some View {
-        Image(systemName: "lock")
+        Image(systemName: filled ? "lock.fill" : "lock")
             .font(.system(size: 18, weight: .regular))
             .foregroundStyle(.white)
             .scaleEffect(x: 1.08, y: 1)

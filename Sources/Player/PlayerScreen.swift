@@ -21,7 +21,9 @@ struct PlayerScreen: View {
     @State var showAspectSheet = false
     @State var showOptions = false
     @State private var subtitleError: String?
-    @State var locked = false
+    @AppStorage("lockRotationOnly") var lockRotationOnly = false
+    @State var rotationLocked = false
+    private var controlsLocked: Bool { rotationLocked && !lockRotationOnly }
     @State private var unlockHintID: UUID?
     @State var speed = Float(UserDefaults.standard.object(forKey: "defaultSpeed") as? Double ?? 1)
     @AppStorage("skipSeconds") var skipSeconds = 10
@@ -64,7 +66,7 @@ struct PlayerScreen: View {
             // 1-finger tap (controls/unlock), 1-finger double tap left/right (seek),
             // 2-finger tap (play/pause), left/right vertical pan (brightness/volume).
             VLCGestureSurface(
-                isLocked: locked,
+                isLocked: controlsLocked,
                 brightness: $brightness,
                 volume: $volume,
                 onSingleTap: handleSingleTap,
@@ -152,7 +154,7 @@ struct PlayerScreen: View {
             }
 
             // Main VLC overlay when controls are visible
-            if (showControls || playback.failed) && !locked {
+            if (showControls || playback.failed) && !controlsLocked {
                 ZStack {
                     VStack(spacing: 0) {
                         LinearGradient(
@@ -186,7 +188,7 @@ struct PlayerScreen: View {
             }
 
             // Side brightness & volume vertical bars (visible with controls OR during swipe gesture)
-            if !locked && !playback.failed {
+            if !controlsLocked && !playback.failed {
                 HStack {
                     if showControls || showBrightnessHUD {
                         VLCVerticalBar(
@@ -225,7 +227,7 @@ struct PlayerScreen: View {
                 .padding(.horizontal, 14)
             }
 
-            if locked, let hintID = unlockHintID {
+            if controlsLocked, let hintID = unlockHintID {
                 VStack {
                     HStack {
                         Button {
@@ -301,7 +303,7 @@ struct PlayerScreen: View {
         .foregroundStyle(.white)
         .statusBarHidden(!showControls)
         .onAppear {
-            updateOrientationPolicy(locked: locked)
+            updateOrientationPolicy(locked: rotationLocked)
             playback.attachParty()
             let activeItem = currentItem ?? item
             if playback.currentURL != activeItem.url {
@@ -389,7 +391,7 @@ struct PlayerScreen: View {
     }
 
     private func handleSingleTap() {
-        if locked {
+        if controlsLocked {
             withAnimation(.easeInOut(duration: 0.2)) {
                 unlockHintID = unlockHintID == nil ? UUID() : nil
             }
@@ -404,7 +406,7 @@ struct PlayerScreen: View {
     }
 
     private func handleDoubleTapSeek(_ seconds: Double, isLeft: Bool) {
-        guard !locked, playback.seekable else { return }
+        guard !controlsLocked, playback.seekable else { return }
         playback.jump(seconds)
         withAnimation(.easeOut(duration: 0.15)) {
             if isLeft { leftSeekHUD = true } else { rightSeekHUD = true }
@@ -417,7 +419,7 @@ struct PlayerScreen: View {
     }
 
     private func handleTwoFingerTap() {
-        guard !locked else { return }
+        guard !controlsLocked else { return }
         let wasPlaying = playback.isMediaPlaying()
         playback.toggle()
         showCenterHUD(wasPlaying ? "Paused" : "Playing")
@@ -458,7 +460,7 @@ struct PlayerScreen: View {
     func scheduleControlsAutoHide() {
         hideControlsWorkItem?.cancel()
         let anySheetOpen = showPlaylist || showTelepartySidebar || showAudioSubSheet || showAspectSheet || showOptions || searchSubtitle || importSubtitle
-        guard controlsTimeout > 0, playback.playing, !scrubbing, !locked, !anySheetOpen else { return }
+        guard controlsTimeout > 0, playback.playing, !scrubbing, !controlsLocked, !anySheetOpen else { return }
         let item = DispatchWorkItem {
             withAnimation(.easeInOut(duration: 0.25)) {
                 showControls = false
@@ -491,7 +493,7 @@ struct PlayerScreen: View {
 
     func setPlayerLocked(_ value: Bool) {
         unlockHintID = nil
-        locked = value
+        rotationLocked = value
         updateOrientationPolicy(locked: value)
     }
 
@@ -523,7 +525,7 @@ struct PlayerScreen: View {
     }
 
     func requestOrientation(landscape: Bool) {
-        guard !locked, let scene = playerScene else { return }
+        guard !rotationLocked, let scene = playerScene else { return }
         let mask: UIInterfaceOrientationMask = landscape ? .landscapeRight : .portrait
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
     }

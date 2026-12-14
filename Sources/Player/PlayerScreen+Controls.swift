@@ -30,6 +30,7 @@ extension PlayerScreen {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(rotationLocked)
                 .accessibilityLabel("Rotate screen")
 
                 Button {
@@ -108,15 +109,17 @@ extension PlayerScreen {
             HStack {
                 HStack(spacing: 10) {
                     Button {
-                        setPlayerLocked(true)
-                        hideControlsWorkItem?.cancel()
+                        setPlayerLocked(!rotationLocked)
+                        scheduleControlsAutoHide()
                     } label: {
-                        VLCLockIcon()
+                        VLCLockIcon(filled: rotationLocked)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Lock playback controls and rotation")
+                    .accessibilityLabel(lockRotationOnly
+                        ? (rotationLocked ? "Unlock rotation" : "Lock rotation")
+                        : "Lock playback controls and rotation")
 
                     Button {
                         hideControlsWorkItem?.cancel()
