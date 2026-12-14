@@ -9,6 +9,20 @@ let portrait = CGSize(width: 393, height: 852)
 let landscape = CGSize(width: 852, height: 393)
 let inset = CGSize(width: 393, height: 769)
 let pip = CGSize(width: 248, height: 140)
+// PiP restores into an existing host, including a rotation while away.
+var committed = portrait
+var changes = [CGSize]()
+for size in [portrait, inset, pip, .zero, portrait, landscape, landscape, pip, inset, landscape] {
+    let window = size == landscape || committed == landscape ? landscape : portrait
+    if InlineVideoLayout.shouldResizeDuringReturn(from: committed, to: size, window: window) {
+        changes.append(size)
+        committed = size
+    }
+}
+precondition(changes == [landscape])
+precondition(InlineVideoLayout.shouldResizeDuringReturn(from: nil, to: portrait, window: portrait))
+precondition(!InlineVideoLayout.shouldResizeDuringReturn(from: nil, to: pip, window: portrait))
+print("PASS: unchanged PiP destination, remount and single rotation resize")
 for rate in [60, 120] {
     let tick = 1.0 / Double(rate)
     for window in [portrait, landscape] {

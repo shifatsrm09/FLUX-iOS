@@ -1,4 +1,5 @@
 import UIKit
+import Combine
 import AVFoundation
 import VLCKit
 
@@ -8,6 +9,7 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
     private(set) var contentAspectRatio: CGFloat?
     private(set) var fillsContainer = false
     private(set) var holdsInlineLayout = false
+    let inlineSizeSettled = PassthroughSubject<CGSize, Never>()
     private var restoreLink: CADisplayLink?
     private var settlement = InlineVideoLayout()
     private var nativeRatio: CGFloat?
@@ -34,13 +36,10 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
         for child in layer.sublayers ?? [] { findDisplays(in: child) }
     }
 
-    private(set) var returningFromPiP = false
+    private var returningFromPiP = false
 
     func holdInlineLayout(forPiP: Bool = false) {
-        if forPiP {
-            returningFromPiP = true
-            (superview as? VLCVideoContainer)?.coverForPiP()
-        }
+        if forPiP { returningFromPiP = true }
         cancelRestore()
         holdsInlineLayout = true
     }
@@ -78,30 +77,22 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
             cancelRestore() // The next nonzero host layout restarts settlement.
             return
         }
-        // Let VLC finish its own animations under the cover. Cancelling a
-        // running bounds animation can itself cause a one-frame size jump.
-        let moving = Self.isTransitioning(host.layer)
+        // Only the destination geometry matters. AVKit owns the moving
+        // sample-buffer layer, which can also remain unready while paused.
+        let visible = host.layer.presentation()
+        let moving = visible.map { $0.bounds != host.layer.bounds || $0.position != host.layer.position } ?? false
         guard settlement.ready(size, window: window.bounds.size,
                                interval: link.targetTimestamp - link.timestamp, moving: moving) else { return }
         holdsInlineLayout = false
-        let reveal = returningFromPiP
         returningFromPiP = false
         cancelRestore()
+        // A rotation can finish after SwiftUI's last geometry notification.
+        inlineSizeSettled.send(size)
         stabilizeInlineLayout()
-        if reveal { host.revealAfterPiP(animated: true) }
-    }
-
-    private static func isTransitioning(_ layer: CALayer) -> Bool {
-        if #available(iOS 17.4, *), let display = layer as? AVSampleBufferDisplayLayer, !display.isReadyForDisplay { return true }
-        if let visible = layer.presentation(),
-           visible.bounds != layer.bounds || visible.position != layer.position ||
-           !CATransform3DEqualToTransform(visible.transform, layer.transform) { return true }
-        return layer.sublayers?.contains(where: { isTransitioning($0) }) == true
     }
 
     func resetInlineLayout() {
         returningFromPiP = false
-        (superview as? VLCVideoContainer)?.revealAfterPiP(animated: false)
         cancelRestore()
         holdsInlineLayout = false
         nativeRatio = nil
@@ -176,7 +167,7 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
             guard bounds.width > 0, bounds.height > 0 else { return }
             // Only resize VLC's top-level hosts. Its internal video layers retain
             // responsibility for aspect ratio, rotation, and PiP rendering.
-            for renderer in subviews where renderer.frame != bounds {
+            for renderer in subviews where renderer.transform == .identity && renderer.frame != bounds {
                 renderer.frame = bounds
                 renderer.setNeedsLayout()
                 renderer.layoutIfNeeded()
@@ -214,24 +205,8 @@ final class VLCPictureInPictureView: UIView, VLCPictureInPictureDrawable {
 /// Keeps the same VLC drawable and never sends it a temporary zero-sized frame.
 final class VLCVideoContainer: UIView {
     private let videoView: VLCPictureInPictureView
-    // A sibling keeps the VLC drawable live and leaves system PiP untouched.
-    private let cover = UIView()
-
-    func coverForPiP() {
-        cover.layer.removeAllAnimations()
-        cover.alpha = 1
-    }
-
-    func revealAfterPiP(animated: Bool) {
-        guard animated, !UIAccessibility.isReduceMotionEnabled else {
-            cover.layer.removeAllAnimations()
-            cover.alpha = 0
-            return
-        }
-        UIView.animate(withDuration: 0.12, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
-            self.cover.alpha = 0
-        }
-    }
+    // Keep the live drawable at its last committed size while AVKit animates.
+    private var committedSize: CGSize?
 
     init(videoView: VLCPictureInPictureView) {
         self.videoView = videoView
@@ -240,12 +215,6 @@ final class VLCVideoContainer: UIView {
         clipsToBounds = true
         videoView.removeFromSuperview()
         addSubview(videoView)
-        cover.backgroundColor = .black
-        cover.isUserInteractionEnabled = false
-        cover.alpha = videoView.returningFromPiP ? 1 : 0
-        cover.frame = bounds
-        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        addSubview(cover)
     }
 
     required init?(coder: NSCoder) { fatalError("Use init(videoView:)") }
@@ -261,17 +230,19 @@ final class VLCVideoContainer: UIView {
         UIView.performWithoutAnimation {
             super.layoutSubviews()
             if videoView.holdsInlineLayout {
-                // When FLUX is visible behind PiP, prepare the final destination
-                // before closing PiP, including after a phone rotation.
-                guard let window, UIApplication.shared.applicationState == .active,
-                      InlineVideoLayout.matchesWindow(bounds.size, window: window.bounds.size) else { return }
+                guard let window,
+                      InlineVideoLayout.shouldResizeDuringReturn(from: committedSize, to: bounds.size,
+                                                                 window: window.bounds.size) else { return }
             }
+            committedSize = bounds.size
             let videoFrame = InlineVideoLayout.frame(in: bounds, ratio: videoView.contentAspectRatio,
                                                     fill: videoView.fillsContainer)
             let localBounds = CGRect(origin: .zero, size: videoFrame.size)
-            if videoView.transform != .identity { videoView.transform = .identity }
-            if videoView.bounds != localBounds { videoView.bounds = localBounds }
+            // Never reset a system presentation transform or invalidate VLC
+            // again for the same destination on foreground and PiP callbacks.
             let center = CGPoint(x: videoFrame.midX, y: videoFrame.midY)
+            guard videoView.bounds != localBounds || videoView.center != center else { return }
+            if videoView.bounds != localBounds { videoView.bounds = localBounds }
             if videoView.center != center { videoView.center = center }
             videoView.setNeedsLayout()
             videoView.layoutIfNeeded()

@@ -16,13 +16,21 @@ struct InlineVideoLayout {
         abs(size.width - window.width) <= 1 && abs(size.height - window.height) <= 1
     }
 
+    // Ignore temporary host proposals and same-orientation resizes. A real
+    // rotation needs a new PiP landing frame even before the app is active.
+    static func shouldResizeDuringReturn(from previous: CGSize?, to size: CGSize, window: CGSize) -> Bool {
+        guard matchesWindow(size, window: window) else { return false }
+        guard let previous else { return true }
+        return (previous.width > previous.height) != (size.width > size.height)
+    }
+
     mutating func ready(_ size: CGSize, window: CGSize, interval: TimeInterval, moving: Bool = false) -> Bool {
         guard size.width > 0, size.height > 0 else {
             stableTime = 0
             return false
         }
         elapsed += interval
-        // Bound the wait even if a renderer never reports ready (e.g. paused).
+        // Bound the wait if the host never settles.
         if elapsed >= 1 { return true }
         guard !moving,
               Self.matchesWindow(size, window: window) || elapsed >= 0.5 else {
