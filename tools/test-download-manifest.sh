@@ -6,9 +6,10 @@ source tools/env.sh
 {
     sed '/^enum Catalog {/,$d' Sources/Catalog/Catalog.swift
     cat Sources/Library/{DownloadManifest,DownloadFolders,LibraryFiles}.swift
-    cat Sources/Catalog/PosterFamily.swift
+    cat Sources/Catalog/PosterFamily.swift Sources/Player/EpisodePlaylist.swift Sources/Library/DownloadedEpisodes.swift
     cat <<'SWIFT'
 enum Catalog {
+    static func circleStreamURL(_ url: URL) -> URL { url }
     static let root = MediaItem(title: "Moon Knight", url: URL(string: "https://example.org/moon")!, kind: .directory)
     static func listing(_ item: MediaItem) async throws -> [MediaItem] {
         if item.url == root.url {
@@ -17,17 +18,58 @@ enum Catalog {
         return [root] + ["E01", "E02"].map { MediaItem(title: $0, url: item.url.appendingPathComponent($0 + ".mkv")) }
     }
 }
+// Exercise the production resume and queue paths with an in-memory transport.
+final class TransferFixture {
+    final class URLSessionDownloadTask {
+        var taskDescription: String?
+        var started = false
+        func resume() { started = true }
+    }
+    struct Session {
+        func downloadTask(with request: URLRequest) -> URLSessionDownloadTask { .init() }
+        func downloadTask(withResumeData data: Data) -> URLSessionDownloadTask { .init() }
+    }
+    let session = Session()
+    var records = (1...12).map { DownloadRecord(id: UUID(), item: MediaItem(title: "Episode " + String($0),
+        url: Catalog.root.url.appendingPathComponent(String($0)))) }
+    var restoringTasks = true
+    var tasks: [UUID: URLSessionDownloadTask] = [:]
+    func save() {}
+    func check() {
+        startQueued()
+        precondition(tasks.isEmpty)
+        restoringTasks = false
+        startQueued()
+        precondition(tasks.count == 12 && records.allSatisfy {
+            tasks[$0.id]?.taskDescription == $0.id.uuidString && tasks[$0.id]?.started == true
+        })
+        print("PASS: all 12 queued tasks submitted without waiting for a completion callback")
+    }
+SWIFT
+    sed -n '/^    func resume(/,/^    }$/p; /^    private func startQueued(/,/^    }$/p' Sources/Library/OfflineLibrary.swift
+    cat <<'SWIFT'
+}
+TransferFixture().check()
 final class CollectionFixture {
     var collecting = false, stopCollecting = false, canModifyLibrary = true
     var collectingFolder: DownloadFolder?
     var error: String?
     var queued: [[String]] = []
+    var saved: FolderDiscovery?
+    var interrupt = false
+    func restart(_ plan: FolderDiscovery) async { await collect(plan) }
+    func beginDiscoveryTime() {}
+    func endDiscoveryTime() {}
+    func checkpoint(_ plan: FolderDiscovery?) throws {
+        saved = try plan.map { try JSONDecoder().decode(FolderDiscovery.self, from: JSONEncoder().encode($0)) }
+        if interrupt && queued.count == 1 { throw URLError(.cancelled) }
+    }
     func download(_ item: MediaItem, folders: [DownloadFolder]) {
         precondition(collectingFolder?.id == Catalog.root.url)
         queued.append(folders.map(\.title) + [item.title])
     }
 SWIFT
-    sed -n '/^    func downloadFolder(/,/^    }$/p' Sources/Library/OfflineLibrary.swift
+    sed -n '/^    func downloadFolder(/,/^    }$/p; /^    private func collect(/,/^    }$/p' Sources/Library/OfflineLibrary.swift
     cat <<'SWIFT'
 }
 let collection = CollectionFixture()
@@ -35,7 +77,14 @@ await collection.downloadFolder(Catalog.root)
 precondition(!collection.collecting && collection.collectingFolder == nil && collection.error == nil)
 precondition(collection.queued == [["Moon Knight","S01","E01"],["Moon Knight","S01","E02"],
                                    ["Moon Knight","S02","E01"],["Moon Knight","S02","E02"]])
-print("PASS: folder queue preserves season paths, skips cycles and ends collection")
+let interrupted = CollectionFixture()
+interrupted.interrupt = true
+await interrupted.downloadFolder(Catalog.root)
+let relaunched = CollectionFixture()
+await relaunched.restart(interrupted.saved!)
+precondition(interrupted.queued + relaunched.queued == collection.queued)
+precondition(relaunched.saved == nil)
+print("PASS: folder queue preserves seasons, skips cycles and restores remaining discovery after interruption")
 func testFolderGroups() throws {
     func folder(_ name: String, _ path: String) -> DownloadFolder {
         DownloadFolder(MediaItem(title: name, url: URL(string: "https://example.org/" + path)!, kind: .directory))
@@ -49,6 +98,43 @@ func testFolderGroups() throws {
         return DownloadRecord(id: id, item: MediaItem(title: name, url: URL(string: "https://example.org/" + id.uuidString)!),
                               status: status, file: status == "Complete" ? id.uuidString + ".mkv" : nil, folders: path)
     }
+    let dexter = folder("Dexter (TV Series 2006–2013)", "dexter")
+    let s4 = folder("Season 4", "dexter/s4")
+    let s5 = folder("Season 5", "dexter/s5")
+    let downloaded = (1...12).map { record("Episode " + String($0), [dexter,s4], "Complete") }
+        + [record("Episode 1", [dexter,s5], "Complete"), record("Episode 2", [other,second], "Complete"),
+           record("Episode 2", [dexter,s5], "Paused")]
+    var local: [UUID: MediaItem] = [:]
+    for row in downloaded where row.file != nil {
+        local[row.id] = MediaItem(title: row.item.title, url: URL(fileURLWithPath: "/tmp/" + row.file!))
+    }
+    var resumed = local[downloaded[3].id]!
+    resumed.posterTitle = "Dexter"
+    resumed.episodes = [.init(title: "Dexter S4E4", url: downloaded[3].item.url, season: "Season 4")]
+    let expected = downloaded.prefix(13).map { local[$0.id]!.url }
+    for saved in [resumed, local[downloaded[3].id]!] {
+        let queue = EpisodePlaylist.downloaded(for: saved, records: downloaded.reversed(), local: local)
+        precondition(queue.map(\.url) == expected)
+        precondition(EpisodeQueue(queue).indices[saved.url] == 3)
+    }
+    let onlySeason = downloaded.prefix(12).map { row in
+        var copy = row
+        copy.folders = [s4]
+        return copy
+    }
+    precondition(EpisodePlaylist.downloaded(for: resumed, records: onlySeason, local: local).map(\.url) == Array(expected.prefix(12)))
+    let flat = onlySeason.map { row in
+        var copy = row
+        copy.folders = [dexter]
+        return copy
+    }
+    precondition(EpisodePlaylist.downloaded(for: resumed, records: flat, local: local).map(\.url) == Array(expected.prefix(12)))
+    print("PASS: Dexter S4E4 from stale or absent history, full series and season-only, local URLs and ordering")
+    for status in ["Downloading","Queued","Paused","Pausing","Failed","Complete"] {
+        let restored = record("E01", [moon], status).statusWithoutTask
+        precondition(restored == (status == "Downloading" ? "Queued" : status == "Pausing" ? "Paused" : status))
+    }
+    print("PASS: interrupted transfers requeue without restarting paused, failed or completed files")
     let records = [record("E02", [moon, season], "Downloading"), record("E01", [moon, season], "Complete"),
                    record("E03", [moon,second], "Queued"), record("Unrelated", [other], "Paused"), record("Movie", nil, "Complete")]
     let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".group-" + UUID().uuidString)

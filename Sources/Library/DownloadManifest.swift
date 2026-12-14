@@ -13,6 +13,12 @@ struct DownloadRecord: Codable, Identifiable {
     // PC file sharing can place a video anywhere under Documents.
     var relativeToDocuments: Bool?
     var folders: [DownloadFolder]?
+
+    var statusWithoutTask: String {
+        if status == "Pausing" { return "Paused" }
+        if status == "Downloading", file == nil { return "Queued" }
+        return status
+    }
 }
 
 // The primary stays compatible with existing installations. Keep a second,

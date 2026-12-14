@@ -24,6 +24,39 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     private let manifest: DownloadManifest
     private var restoringTasks = true
     private var stopCollecting = false
+    private var discoveryURL: URL {
+        manifest.recoveryDirectory.appendingPathComponent("folder-queue.json")
+    }
+    private var backgroundTime: UIBackgroundTaskIdentifier = .invalid
+
+    private func beginDiscoveryTime() {
+        backgroundTime = UIApplication.shared.beginBackgroundTask(withName: "Queue folder downloads") { [weak self] in
+            self?.endDiscoveryTime()
+        }
+    }
+
+    private func endDiscoveryTime() {
+        guard backgroundTime != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTime)
+        backgroundTime = .invalid
+    }
+
+    private func checkpoint(_ plan: FolderDiscovery?) throws {
+        guard let plan else {
+            if files.fileExists(atPath: discoveryURL.path) { try files.removeItem(at: discoveryURL) }
+            return
+        }
+        try files.createDirectory(at: manifest.recoveryDirectory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(plan).write(to: discoveryURL, options: .atomic)
+    }
+
+    private func restoreDiscovery() {
+        guard !collecting, files.fileExists(atPath: discoveryURL.path) else { return }
+        do {
+            let plan = try JSONDecoder().decode(FolderDiscovery.self, from: Data(contentsOf: discoveryURL))
+            Task { await collect(plan) }
+        } catch { self.error = "Couldn’t restore folder downloads. \(error.localizedDescription)" }
+    }
     private var session: URLSession!
     private var tasks: [UUID: URLSessionDownloadTask] = [:]
     private var backgroundCompletion: (() -> Void)?
@@ -66,6 +99,9 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         }
         let configuration = URLSessionConfiguration.background(withIdentifier: "com.flux.ios.downloads")
         configuration.sessionSendsLaunchEvents = true
+        configuration.isDiscretionary = false
+        // Submit the entire queue to iOS. The connection limit belongs to
+        // URLSession so scheduling doesn't require FLUX to wake for every pair.
         configuration.httpMaximumConnectionsPerHost = 2
         // Each new request applies the current cellular preference.
         configuration.allowsCellularAccess = true
@@ -76,7 +112,9 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
                 for task in existing {
                     guard let id = task.taskDescription.flatMap(UUID.init(uuidString:)),
                           let download = task as? URLSessionDownloadTask else { continue }
-                    guard self.records.contains(where: { $0.id == id && $0.file == nil }) else {
+                    guard self.records.contains(where: {
+                        $0.id == id && $0.file == nil && ["Downloading", "Queued"].contains($0.status)
+                    }) else {
                         task.cancel()
                         continue
                     }
@@ -92,13 +130,14 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
                     let record = self.records[index]
                     if self.tasks[record.id] != nil {
                         self.records[index].status = "Downloading"
-                    } else if record.status == "Downloading" || record.status == "Pausing" {
-                        self.records[index].status = "Paused"
+                    } else if record.status != record.statusWithoutTask {
+                        self.records[index].status = record.statusWithoutTask
                     }
                 }
                 self.restoringTasks = false
                 self.save()
                 self.startQueued()
+                self.restoreDiscovery()
             }
         }
         refreshItems()
@@ -138,7 +177,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
 
     func resume(_ id: UUID) {
         guard tasks[id] == nil, let index = records.firstIndex(where: { $0.id == id }), records[index].file == nil else { return }
-        guard !restoringTasks, tasks.count < 2 else {
+        guard !restoringTasks else {
             records[index].status = "Queued"
             save()
             return
@@ -199,6 +238,10 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             save()
             refreshItems()
         } catch { self.error = error.localizedDescription }
+    }
+
+    func downloadedEpisodes(for item: MediaItem) -> [MediaItem] {
+        EpisodePlaylist.downloaded(for: item, records: records, local: localIndex)
     }
 
     func localItem(_ id: UUID) -> MediaItem? {
@@ -378,40 +421,53 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     }
 
     func downloadFolder(_ root: MediaItem) async {
+        await collect(FolderDiscovery(root))
+    }
+
+    private func collect(_ initial: FolderDiscovery) async {
         guard canModifyLibrary, !collecting else { return }
-        collectingFolder = DownloadFolder(root)
+        var plan = initial
+        collectingFolder = DownloadFolder(plan.root)
         collecting = true
         stopCollecting = false
+        beginDiscoveryTime()
         defer {
+            endDiscoveryTime()
             collectingFolder = nil
             collecting = false
         }
-        var pending = [(root, [DownloadFolder]())]
-        var visited = Set<URL>()
         do {
-            while let (item, parents) = pending.popLast() {
-                if stopCollecting { break }
+            try checkpoint(plan)
+            while !stopCollecting, let node = plan.pending.popLast() {
                 try Task.checkCancellation()
-                guard visited.insert(item.url).inserted else { continue }
-                if item.kind == .video {
-                    download(item, folders: parents)
-                    // Let pause, deletion and background callbacks run between files.
-                    await Task.yield()
+                guard !plan.visited.contains(node.item.url) else { continue }
+                if node.item.kind == .video {
+                    plan.visited.insert(node.item.url)
+                    download(node.item, folders: node.parents)
                 } else {
-                    let path = parents + [DownloadFolder(item)]
-                    let children = try await Catalog.listing(item)
-                    pending += children.reversed().map { ($0, path) }
+                    let children = try await Catalog.listing(node.item)
+                    guard !stopCollecting else { break }
+                    plan.expand(node, children: children)
                 }
+                if !plan.pending.isEmpty { try checkpoint(plan) }
+                await Task.yield()
             }
-        } catch { self.error = "Folder download interrupted. Queued videos were kept. \(error.localizedDescription)" }
+            try checkpoint(nil)
+        } catch {
+            if !stopCollecting {
+                self.error = "Folder download interrupted. Queued videos were kept. \(error.localizedDescription)"
+            }
+        }
     }
 
-    func stopFolderCollection() { stopCollecting = true }
+    func stopFolderCollection() {
+        stopCollecting = true
+        do { try checkpoint(nil) } catch { self.error = error.localizedDescription }
+    }
 
     private func startQueued() {
         guard !restoringTasks else { return }
         for record in records where record.status == "Queued" {
-            guard tasks.count < 2 else { break }
             resume(record.id)
         }
     }
@@ -479,8 +535,12 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         tasks[records[index].id] = nil
         if let error, records[index].file == nil, records[index].status != "Paused" {
             records[index].resumeData = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
-            records[index].status = "Failed"
-            self.error = "\(records[index].item.title): \(error.localizedDescription)"
+            if restoringTasks && (error as? URLError)?.code == .cancelled && records[index].status == "Downloading" {
+                records[index].status = "Queued"
+            } else {
+                records[index].status = "Failed"
+                self.error = "\(records[index].item.title): \(error.localizedDescription)"
+            }
         }
         save()
         startQueued()
@@ -500,6 +560,8 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             guard active.taskIdentifier == task.taskIdentifier else { return nil }
         } else if !restoringTasks {
             return nil
+        } else {
+            guard records.contains(where: { $0.id == id && ["Downloading", "Queued", "Pausing"].contains($0.status) }) else { return nil }
         }
         return records.firstIndex { $0.id == id }
     }

@@ -95,3 +95,25 @@ struct FilePage {
         }
     }
 }
+
+// Persist discovery independently of the files already handed to URLSession.
+struct FolderDiscovery: Codable {
+    struct Node: Codable {
+        let item: MediaItem
+        let parents: [DownloadFolder]
+    }
+    let root: MediaItem
+    var pending: [Node]
+    var visited = Set<URL>()
+
+    init(_ root: MediaItem) {
+        self.root = root
+        pending = [Node(item: root, parents: [])]
+    }
+
+    mutating func expand(_ node: Node, children: [MediaItem]) {
+        visited.insert(node.item.url)
+        let path = node.parents + [DownloadFolder(node.item)]
+        pending += children.reversed().map { Node(item: $0, parents: path) }
+    }
+}

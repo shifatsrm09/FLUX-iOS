@@ -317,6 +317,11 @@ struct PlayerScreen: View {
         .task(id: roomEpisodeSource?.url) {
             let source = roomEpisodeSource ?? item
             let candidates: [MediaItem]
+            if source.url.isFileURL {
+                playlist = EpisodeQueue(OfflineLibrary.shared.downloadedEpisodes(for: source))
+                updateRemoteEpisodes()
+                return
+            }
             if let references = source.episodes {
                 let history = OfflineLibrary.shared.history(for: source.url)
                 candidates = references.compactMap { reference in
@@ -324,8 +329,6 @@ struct PlayerScreen: View {
                     return MediaItem(title: reference.title, url: reference.url,
                                      posterTitle: source.posterTitle, detail: reference.season)
                 }
-            } else if source.url.isFileURL {
-                candidates = OfflineLibrary.shared.items
             } else {
                 let parent = MediaItem(title: "Episodes", url: source.url.deletingLastPathComponent(), kind: .directory)
                 candidates = (try? await Catalog.listing(parent)) ?? []
