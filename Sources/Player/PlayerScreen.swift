@@ -307,6 +307,7 @@ struct PlayerScreen: View {
             if playback.currentURL != activeItem.url {
                 startVideo(activeItem)
             }
+            updateRemoteEpisodes()
             scheduleControlsAutoHide()
         }
         .task(id: roomEpisodeSource?.url) {
@@ -327,8 +328,15 @@ struct PlayerScreen: View {
             }
             guard !Task.isCancelled else { return }
             playlist = EpisodeQueue(EpisodePlaylist.ordered(for: source, among: candidates))
+            updateRemoteEpisodes()
+        }
+        .onReceive(playback.remoteEpisode) { direction in
+            guard playback.currentURL == (currentItem ?? item).url,
+                  let episode = direction > 0 ? nextEpisode : previousEpisode else { return }
+            playEpisode(episode)
         }
         .onDisappear {
+            playback.setRemoteEpisodes(previous: false, next: false)
             if !playback.preservesBackgroundVideo {
                 applyOrientationMask(.portrait, request: true)
             }
@@ -367,7 +375,12 @@ struct PlayerScreen: View {
         let library = OfflineLibrary.shared
         let history = library.history(for: media.url)
         let keys = library.playbackKeys(for: media, history: history)
-        playback.start(media.url, history: history, keys: keys, landscape: isLandscape)
+        playback.start(media, history: history, keys: keys, landscape: isLandscape)
+        updateRemoteEpisodes()
+    }
+
+    private func updateRemoteEpisodes() {
+        playback.setRemoteEpisodes(previous: previousEpisode != nil, next: nextEpisode != nil)
     }
 
     private func setBrightness(_ value: Double) {

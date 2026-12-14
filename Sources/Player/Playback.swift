@@ -247,6 +247,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             }
             if self.player.isSeekable { self.player.time = VLCTime(int: Int32(target)) }
             if playing { self.player.play() }
+            self.updateNowPlaying(force: true)
             self.applyingParty = false
         }
     }
@@ -272,7 +273,35 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     @Published private(set) var subtitleTracks: [VLCMediaPlayer.Track] = []
 
     private(set) var finished = false
-    private var url: URL?
+    private var mediaItem: MediaItem?
+    private var url: URL? { mediaItem?.url }
+    private var nowPlaying: NowPlaying?
+    private var remoteEpisodes = (previous: false, next: false)
+
+    func setRemoteEpisodes(previous: Bool, next: Bool) {
+        remoteEpisodes = (previous, next)
+        nowPlaying?.episodes(previous: previous, next: next)
+    }
+
+    let remoteEpisode = PassthroughSubject<Int, Never>()
+
+    private func updateNowPlaying(force: Bool = false) {
+        guard let mediaItem, !failed, !finished, backgroundPlayEnabled else {
+            nowPlaying?.end()
+            self.nowPlaying = nil
+            return
+        }
+        if nowPlaying == nil {
+            nowPlaying = NowPlaying(item: mediaItem, playback: self)
+            nowPlaying?.episodes(previous: remoteEpisodes.previous, next: remoteEpisodes.next)
+        }
+        let target = seekTarget ?? (pendingPosition > 0 ? pendingPosition : nil)
+        let time = target.map { $0 * durationMilliseconds } ?? milliseconds
+        nowPlaying?.update(seconds: time / 1000, length: durationMilliseconds / 1000,
+                          speed: playing && !loading ? Double(player.rate) : 0,
+                          canSeek: seekable, force: force)
+    }
+
     private var history: PlaybackHistory?
     private var pendingPosition = 0.0
     private var seekTarget: Double?
@@ -297,13 +326,16 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     private var openingSince = Date()
 
-    func start(_ url: URL, history: PlaybackHistory, keys: (scope: String, video: String), landscape: Bool) {
+    func start(_ media: MediaItem, history: PlaybackHistory, keys: (scope: String, video: String), landscape: Bool) {
+        let url = media.url
         if self.url != url && sleepTimer == .endOfTrack { setSleepTimer(.off) }
         if sleepStopped && TelepartySession.shared.active { TelepartySession.shared.resumeConnection() }
         sleepStopped = false
         if self.url != nil { storePosition() }
         resetPictureInPicture()
-        self.url = url
+        nowPlaying?.end()
+        nowPlaying = nil
+        mediaItem = media
         self.history = history
         preferenceKeys = keys
         preferences = PlaybackPreferences.load(keys.scope)
@@ -342,6 +374,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         failed = false
         loading = true
         player.media = VLCMedia(url: url)
+        updateNowPlaying(force: true)
         if let equalizerPreset { setEqualizer(equalizerPreset) }
         aspectOption.apply(to: player)
         player.play()
@@ -363,6 +396,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         pauseRequested = true
         player.pause()
         if playing { playing = false }
+        updateNowPlaying(force: true)
         updateScreenAwake(rescan: true)
         pictureInPictureController?.invalidatePlaybackState()
         storePosition()
@@ -379,8 +413,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
         if isRunning {
             pause()
-        } else if player.state == .stopped, let url, let history, let preferenceKeys {
-            start(url, history: history, keys: preferenceKeys, landscape: landscapeMode)
+        } else if player.state == .stopped, let mediaItem, let history, let preferenceKeys {
+            start(mediaItem, history: history, keys: preferenceKeys, landscape: landscapeMode)
         } else {
             let resumeTime = milliseconds
             partyPausedTime = nil
@@ -421,6 +455,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         lastPosition = target
         updateTimeLabels()
         player.position = target
+        updateNowPlaying(force: true)
     }
 
     private func updatePausedProgress() {
@@ -566,6 +601,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         if playing != running { playing = running }
         if seekable != canSeek { seekable = canSeek }
         updateTimeLabels()
+        updateNowPlaying()
         if seekTarget == nil { finishPictureInPictureSeek() }
         if changed || !periodic || (pictureInPictureActive && running) {
             pictureInPictureController?.invalidatePlaybackState()
@@ -653,7 +689,10 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         guard url != nil else { return }
         resetPictureInPicture()
         storePosition()
-        url = nil
+        nowPlaying?.end()
+        nowPlaying = nil
+        remoteEpisodes = (false, false)
+        mediaItem = nil
         history = nil
         seekTarget = nil
         seekIssuedAt = nil

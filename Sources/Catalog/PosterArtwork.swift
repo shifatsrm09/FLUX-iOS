@@ -68,9 +68,7 @@ struct PosterArtwork: View {
         }
         .task(id: retry) {
             needsFallback = false
-            let result = await PosterResolver.resolve(item, lookup: lookup) { url in
-                await Self.images.resolve(url.absoluteString) { await Self.thumbnail(url) }
-            }
+            let result = await Self.resolve(item, lookup: lookup)
             guard !Task.isCancelled else { return }
             artwork = result?.image
             if let result, result.direct {
@@ -81,6 +79,12 @@ struct PosterArtwork: View {
         }
         .id(item)
         .id(lookup)
+    }
+
+    static func resolve(_ item: MediaItem, lookup: Bool) async -> PosterResolver.Match<UIImage>? {
+        await PosterResolver.resolve(item, lookup: lookup) { url in
+            await Self.images.resolve(url.absoluteString) { await Self.thumbnail(url) }
+        }
     }
 
     // Decode once off the main actor and keep card-sized pixels in the shared cache.
