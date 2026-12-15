@@ -53,9 +53,7 @@ enum Catalog {
         let circleUrl: URL?
     }
 
-    static let icc = bundled("icc_library", as: [Category].self) ?? []
     static let dhaka = bundled("media_library", as: [Category].self) ?? []
-    static let circle = bundled("circle_library", as: [Category].self) ?? []
     private static let topPicks = (bundled("topPicks", as: [Pick].self) ?? []).map { pick in
         Pick(title: pick.title, url: pick.url, posterUrl: pick.posterUrl, altUrl: pick.altUrl,
              circleUrl: pick.circleUrl.map(circleStreamURL))

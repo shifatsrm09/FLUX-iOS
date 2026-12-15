@@ -8,18 +8,11 @@ enum MediaServer: String, CaseIterable, Identifiable {
     case icc = "ICC FTP"
     case circle = "Circle FTP"
     var id: String { rawValue }
-    var categories: [Catalog.Category] {
+    var connectionURL: URL? {
         switch self {
-        case .dhaka: return Catalog.dhaka
-        case .icc: return Catalog.icc
-        case .circle: return Catalog.circle
-        }
-    }
-    var kind: MediaItem.Kind {
-        switch self {
-        case .dhaka: return .directory
-        case .icc: return .icc
-        case .circle: return .circleCategory
+        case .dhaka: return Catalog.dhaka.first?.url
+        case .icc: return URL(string: "http://10.16.100.244/login.php")
+        case .circle: return URL(string: "http://new.circleftp.net:5000/api/posts?categoryExact=6")
         }
     }
 }

@@ -1,5 +1,7 @@
 import SwiftUI
 
+enum SettingsRoute: Hashable { case servers }
+
 struct SettingsScreen: View {
     @ObservedObject var offline: OfflineLibrary
     let play: (MediaItem) -> Void
@@ -24,6 +26,11 @@ struct SettingsScreen: View {
                 settingsList
             }
         }
+        .navigationDestination(for: SettingsRoute.self) { route in
+            switch route {
+            case .servers: ServerSettings()
+            }
+        }
         .toolbar(.hidden, for: .navigationBar)
     }
 
@@ -45,7 +52,7 @@ struct SettingsScreen: View {
                 }
             }
             Section("Media") {
-                NavigationLink { ServerSettings() } label: {
+                NavigationLink(value: SettingsRoute.servers) {
                     row("Media Servers", "server.rack", server)
                 }
                 NavigationLink { StorageSettings(offline: offline, play: play) } label: {

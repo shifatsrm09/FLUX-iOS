@@ -6,6 +6,7 @@ import VLCKit
 import UniformTypeIdentifiers
 
 struct PlayerScreen: View {
+    @EnvironmentObject var connections: ServerConnections
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var party = TelepartySession.shared
     let item: MediaItem
@@ -329,7 +330,8 @@ struct PlayerScreen: View {
             let source = roomEpisodeSource ?? item
             let candidates: [MediaItem]
             if source.url.isFileURL {
-                playlist = EpisodeQueue(OfflineLibrary.shared.downloadedEpisodes(for: source))
+                let local = OfflineLibrary.shared.downloadedEpisodes(for: source)
+                playlist = EpisodeQueue(connections.offline ? local.filter { $0.url.isFileURL } : local)
                 updateRemoteEpisodes()
                 return
             }
@@ -346,6 +348,11 @@ struct PlayerScreen: View {
             }
             guard !Task.isCancelled else { return }
             playlist = EpisodeQueue(EpisodePlaylist.ordered(for: source, among: candidates))
+            updateRemoteEpisodes()
+        }
+        .onChange(of: connections.offline) { offline in
+            guard offline, (currentItem ?? item).url.isFileURL else { return }
+            playlist = EpisodeQueue(episodes.filter { $0.url.isFileURL })
             updateRemoteEpisodes()
         }
         .onReceive(playback.remoteEpisode) { direction in
@@ -377,7 +384,7 @@ struct PlayerScreen: View {
             }
         }
         .onReceive(party.$requestedMedia) { media in
-            guard let media, party.currentMedia?.url == media.url,
+            guard !connections.offline, let media, party.currentMedia?.url == media.url,
                   media.url != (currentItem ?? item).url else { return }
             if playlist.indices[media.url] == nil {
                 playlist = EpisodeQueue([])

@@ -25,11 +25,16 @@ struct DownloadsScreen: View {
 
 struct ServerSettings: View {
     @AppStorage("activeServer") private var serverName = MediaServer.dhaka.rawValue
-    @State private var diagnostics: [MediaServer: String] = [:]
-    @State private var tests: [MediaServer: Task<Void, Never>] = [:]
+    @EnvironmentObject private var connections: ServerConnections
+    @AppStorage("showBDIXWarning") private var showWarning = true
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Show BDIX warning", isOn: $showWarning)
+            } footer: {
+                Text("Show a message at launch if none of the media servers can be reached.")
+            }
             Section("Browse and search") {
                 Picker("Media server", selection: $serverName) {
                     ForEach(MediaServer.allCases) { Text($0.rawValue).tag($0.rawValue) }
@@ -38,20 +43,20 @@ struct ServerSettings: View {
             }
             Section {
                 Button("Test connections") {
-                    for server in MediaServer.allCases { testConnection(server) }
+                    connections.checkAll()
                 }
-                .disabled(!tests.isEmpty)
+                .disabled(!connections.testing.isEmpty)
                 ForEach(MediaServer.allCases) { server in
                     HStack {
                         Text(server.rawValue)
                         Spacer()
-                        if tests[server] != nil {
+                        if connections.testing.contains(server) {
                             LoadingIndicator(label: "Testing \(server.rawValue)", size: 20)
                         } else {
-                            if let result = diagnostics[server] {
+                            if let result = connections.results[server]?.label {
                                 Text(result).foregroundStyle(.secondary).monospacedDigit()
                             }
-                            Button("Test") { testConnection(server) }
+                            Button("Test") { connections.check(server) }
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("Test \(server.rawValue)")
                         }
@@ -63,33 +68,6 @@ struct ServerSettings: View {
         }
         .navigationTitle("Media Servers")
         .navigationBarTitleDisplayMode(.inline)
-        .onDisappear {
-            for task in tests.values { task.cancel() }
-            tests.removeAll()
-        }
-    }
-
-    private func testConnection(_ server: MediaServer) {
-        guard tests[server] == nil else { return }
-        tests[server] = Task { @MainActor in
-            let result = await Self.probe(server)
-            guard !Task.isCancelled else { return }
-            diagnostics[server] = result
-            tests[server] = nil
-        }
-    }
-
-    private nonisolated static func probe(_ server: MediaServer) async -> String {
-        // ICC's login page is the lightweight reachability check used on desktop.
-        let endpoint = server == .icc ? URL(string: "http://10.16.100.244/login.php") : server.categories.first?.url
-        guard let endpoint else { return "Unavailable" }
-        let start = ProcessInfo.processInfo.systemUptime
-        do {
-            let request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
-            _ = try await Catalog.request(request)
-            let elapsed = ProcessInfo.processInfo.systemUptime - start
-            return "\(Int(elapsed * 1000)) ms"
-        } catch { return "Unavailable" }
     }
 }
 

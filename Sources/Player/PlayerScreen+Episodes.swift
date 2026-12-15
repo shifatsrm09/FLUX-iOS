@@ -95,6 +95,7 @@ extension PlayerScreen {
     }
 
     func playEpisode(_ episode: MediaItem) {
+        guard !connections.offline || episode.url.isFileURL else { return }
         var selected = episode
         // Folder rows carry lightweight references. Restore the series context
         // so resuming a card can rebuild the same episode sidebar.

@@ -1,31 +1,5 @@
 import SwiftUI
 
-struct CategoryRow: View {
-    let item: MediaItem
-    let actions: (MediaItem) -> AnyView
-    let openFolder: (MediaItem) -> Void
-
-    var body: some View {
-        Button { openFolder(item) } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "folder").foregroundStyle(Color.fluxAccent)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title)
-                    if let detail = item.detail, detail != item.title {
-                        Text(detail).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .contextMenu { actions(item) }
-    }
-}
-
 struct CatalogFolder: View {
     let item: MediaItem
     let play: (MediaItem) -> Void

@@ -24,10 +24,14 @@ struct BrowseTab: View {
     @AppStorage("showTopPicks") private var showPicks = true
     @StateObject private var searchStore = SearchStore()
 
-    private var server: MediaServer { MediaServer(rawValue: serverName) ?? .dhaka }
+    @EnvironmentObject private var connections: ServerConnections
+    private var server: MediaServer {
+        let preferred = MediaServer(rawValue: serverName) ?? .dhaka
+        return connections.available.contains(preferred) ? preferred : connections.available.first ?? preferred
+    }
 
     var body: some View {
-        let request = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let request = connections.offline || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? nil : SearchRequest(query: query, server: server)
         NavigationStack(path: $browsePath) {
             VStack(spacing: 0) {
@@ -48,7 +52,7 @@ struct BrowseTab: View {
                     .padding(.bottom, 16)
                     .background {
                         BrowsePanObserver(
-                            canReveal: !searchFocused && !requestSearchFocus,
+                            canReveal: !connections.offline && !searchFocused && !requestSearchFocus,
                             preview: showSearch || reduceMotion ? nil : searchPull
                         ) { downward in
                             if downward {
@@ -117,6 +121,7 @@ struct BrowseTab: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(connections.offline)
             .accessibilityLabel(showSearch ? "Close search" : "Search")
         }
         .padding(.horizontal, 16)
@@ -175,7 +180,8 @@ struct BrowseTab: View {
                     .onTapGesture { dismissSearchKeyboard() }
             }
 
-            SearchServerPicker(serverName: $serverName) { dismissSearchKeyboard() }
+            SearchServerPicker(serverName: Binding(get: { server.rawValue }, set: { serverName = $0 }),
+                               servers: connections.available) { dismissSearchKeyboard() }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)
                 // Reserve the row's full height throughout the pull. Only
@@ -291,12 +297,10 @@ struct BrowseTab: View {
         if let package = MCUPackage.catalog {
             PackageSection(package: package, play: play, actions: actions)
         }
-        categories(server.rawValue, server.categories, kind: server.kind)
-            .padding(.horizontal, 16)
     }
 
     private func revealSearch() {
-        guard !searchFocused, !requestSearchFocus else { return }
+        guard !connections.offline, !searchFocused, !requestSearchFocus else { return }
         if showSearch {
             searchFocused = true
             return
@@ -318,18 +322,6 @@ struct BrowseTab: View {
     private func openBrowseFolder(_ item: MediaItem) {
         dismissSearchKeyboard()
         browsePath.append(item)
-    }
-
-    private func categories(_ title: String, _ categories: [Catalog.Category], kind: MediaItem.Kind) -> some View {
-        Section {
-            ForEach(categories) { category in
-                let item = MediaItem(title: category.name, url: category.url, kind: kind, detail: category.group)
-                CategoryRow(item: item, actions: actions, openFolder: openBrowseFolder)
-            }
-        } header: {
-            Text(title)
-                .padding(.top, server == .dhaka ? 12 : 0)
-        }
     }
 }
 

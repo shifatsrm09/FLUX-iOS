@@ -49,11 +49,15 @@ extension HomeView {
     }
 
     func play(_ item: MediaItem) {
+        let resolved = (party.active && !connections.offline) || item.url.isFileURL ? item : offline.cachedItem(item)
+        guard !connections.offline || resolved.url.isFileURL else {
+            error = "Streaming is offline. You can watch downloads in Library or retry in Settings → Media Servers."
+            return
+        }
         recordPlayback(item)
-        let resolved = party.active || item.url.isFileURL ? item : offline.cachedItem(item)
         miniPlayerItem = resolved
         stream = resolved
-        if !item.url.isFileURL && UserDefaults.standard.bool(forKey: "viewingCache") { offline.download(item, cached: true) }
+        if !connections.offline && !item.url.isFileURL && UserDefaults.standard.bool(forKey: "viewingCache") { offline.download(item, cached: true) }
     }
 
     private func encode(_ items: [MediaItem]) -> Data {

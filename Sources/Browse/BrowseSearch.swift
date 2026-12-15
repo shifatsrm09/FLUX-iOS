@@ -151,11 +151,12 @@ struct BrowsePanObserver: UIViewRepresentable {
 
 struct SearchServerPicker: View {
     @Binding var serverName: String
+    let servers: [MediaServer]
     let onSelect: () -> Void
 
     var body: some View {
         Menu {
-            ForEach(MediaServer.allCases) { server in
+            ForEach(servers) { server in
                 Button {
                     serverName = server.rawValue
                     onSelect()

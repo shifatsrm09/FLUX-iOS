@@ -3,6 +3,9 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct HomeView: View {
+    @StateObject var connections = ServerConnections()
+    @AppStorage("showBDIXWarning") private var showWarning = true
+    @State private var settingsPath: [SettingsRoute] = []
     @StateObject var updates = HomeUpdates(library: .shared)
     var party: TelepartySession { updates.party }
     var offline: OfflineLibrary { updates.library }
@@ -59,9 +62,31 @@ struct HomeView: View {
                 .tabItem { Label("Library", systemImage: "film.stack") }
                 .tag(2)
 
-            NavigationStack { SettingsScreen(offline: offline, play: play) }
+            NavigationStack(path: $settingsPath) { SettingsScreen(offline: offline, play: play) }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(3)
+        }
+        .environmentObject(connections)
+        .onAppear { connections.startOnce() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            // iOS can suspend path delivery while FLUX is in the background.
+            connections.scheduleRefresh()
+        }
+        .onChange(of: connections.offline) { offline in
+            if offline {
+                dismissSearchKeyboard()
+                showSearch = false
+                query = ""
+                // A stream may have been opened during the optimistic launch window.
+                if (Playback.shared.currentURL ?? stream?.url)?.isFileURL == false {
+                    Playback.shared.stop()
+                    stream = nil
+                    miniPlayerItem = nil
+                }
+            }
+        }
+        .onChange(of: connections.warning) { requested in
+            if requested && !showWarning { connections.warning = false }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.movie, .video, .data], allowsMultipleSelection: true) { result in
             do { offline.importFiles(try result.get()) }
@@ -73,6 +98,7 @@ struct HomeView: View {
                 miniPlayerItem = episode
                 recordPlayback(episode)
             }
+            .environmentObject(connections)
         }
         .overlay(alignment: .bottom) {
             if let mini = miniPlayerItem, party.active, stream == nil {
@@ -94,7 +120,7 @@ struct HomeView: View {
             HomeTelepartyOverlay(showTeleparty: $showTeleparty)
         }
         .onReceive(party.$requestedMedia) { item in
-            guard let item, stream == nil else { return }
+            guard !connections.offline, let item, stream == nil else { return }
             showTeleparty = false
             miniPlayerItem = item
             stream = item
@@ -116,6 +142,16 @@ struct HomeView: View {
             Button("OK", role: .cancel) { error = nil; offline.error = nil }
         } message: {
             Text(error ?? offline.error ?? "")
+        }
+        .overlay {
+            if showWarning && connections.warning {
+                OfflineNotice(connections: connections) {
+                    connections.warning = false
+                    showTeleparty = false
+                    selectedTab = 3
+                    settingsPath = [.servers]
+                }
+            }
         }
     }
 
