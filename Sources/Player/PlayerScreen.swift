@@ -6,6 +6,7 @@ import VLCKit
 import UniformTypeIdentifiers
 
 struct PlayerScreen: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var party = TelepartySession.shared
     let item: MediaItem
     let onEpisodeChange: (MediaItem) -> Void
@@ -54,7 +55,10 @@ struct PlayerScreen: View {
 
             VLCVideoSurface(playback: playback)
                 .transaction { $0.animation = nil }
-                .onReceive(playback.videoView.inlineSizeSettled) { updateAspect(for: $0) }
+                .onReceive(playback.videoView.inlineSizeSettled) { size in
+                    updateAspect(for: size)
+                    refreshHomeIndicator()
+                }
                 .background {
                     GeometryReader { geometry in
                         Color.clear
@@ -303,7 +307,14 @@ struct PlayerScreen: View {
             Button("OK", role: .cancel) {}
         } message: { Text(subtitleError ?? "") }
         .foregroundStyle(.white)
-        .statusBarHidden(!showControls)
+        .statusBarHidden(!showControls || controlsLocked)
+        .persistentSystemOverlays(!showControls || controlsLocked ? .hidden : .automatic)
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active else { return }
+            refreshHomeIndicator()
+            if showControls { scheduleControlsAutoHide() }
+        }
+        .onChange(of: isLandscape) { _ in refreshHomeIndicator() }
         .onAppear {
             updateOrientationPolicy(locked: rotationLocked)
             playback.attachParty()
@@ -491,6 +502,20 @@ struct PlayerScreen: View {
         guard initial || landscape != isLandscape else { return }
         isLandscape = landscape
         playback.restoreAspect(landscape: landscape)
+    }
+
+    // UIKit may restore the indicator without a change to SwiftUI's visibility
+    // preference. Ask the actual full-screen host again after the transition.
+    private func refreshHomeIndicator() {
+        DispatchQueue.main.async { [weak surface = playback.videoView] in
+            guard let window = surface?.window,
+                  window.windowScene?.activationState == .foregroundActive else { return }
+            var controller = window.rootViewController
+            while let current = controller {
+                current.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                controller = current.presentedViewController
+            }
+        }
     }
 
     private var playerScene: UIWindowScene? {
