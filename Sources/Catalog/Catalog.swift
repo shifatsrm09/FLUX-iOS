@@ -159,14 +159,7 @@ enum Catalog {
         if item.kind == .directory,
            let items = try? await h5ai(item.url, query: nil), !items.isEmpty { return items }
 
-        var target = item.url
-        if item.kind == .icc,
-           let token = UserDefaults.standard.string(forKey: "iccSession"), !token.isEmpty,
-           var components = URLComponents(url: target, resolvingAgainstBaseURL: false) {
-            components.queryItems = (components.queryItems ?? []).filter { $0.name != "session" } + [URLQueryItem(name: "session", value: token)]
-            target = components.url ?? target
-        }
-        let request = URLRequest(url: target, timeoutInterval: 20)
+        let request = URLRequest(url: item.url, timeoutInterval: 20)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let response = response as? HTTPURLResponse,
               (200..<300).contains(response.statusCode) else { throw URLError(.badServerResponse) }

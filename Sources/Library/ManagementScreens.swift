@@ -25,9 +25,8 @@ struct DownloadsScreen: View {
 
 struct ServerSettings: View {
     @AppStorage("activeServer") private var serverName = MediaServer.dhaka.rawValue
-    @AppStorage("iccSession") private var iccSession = ""
-    @State private var diagnostics: [String: String] = [:]
-    @State private var testing = false
+    @State private var diagnostics: [MediaServer: String] = [:]
+    @State private var tests: [MediaServer: Task<Void, Never>] = [:]
 
     var body: some View {
         Form {
@@ -37,25 +36,25 @@ struct ServerSettings: View {
                 }
                 .pickerStyle(.inline)
             }
-            Section("ICC FTP") {
-                SecureField("Session token (optional)", text: $iccSession)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-            }
             Section {
-                Button {
-                    diagnostics.removeAll()
-                    testing = true
-                    Task { await testConnections() }
-                } label: {
-                    HStack {
-                        Text(testing ? "Testing connections…" : "Test connections")
-                        Spacer()
-                        if testing { LoadingIndicator(label: "Testing connections", size: 20) }
-                    }
-                }.disabled(testing)
+                Button("Test connections") {
+                    for server in MediaServer.allCases { testConnection(server) }
+                }
+                .disabled(!tests.isEmpty)
                 ForEach(MediaServer.allCases) { server in
-                    if let result = diagnostics[server.rawValue] {
-                        LabeledContent(server.rawValue, value: result)
+                    HStack {
+                        Text(server.rawValue)
+                        Spacer()
+                        if tests[server] != nil {
+                            LoadingIndicator(label: "Testing \(server.rawValue)", size: 20)
+                        } else {
+                            if let result = diagnostics[server] {
+                                Text(result).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            Button("Test") { testConnection(server) }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Test \(server.rawValue)")
+                        }
                     }
                 }
             } footer: {
@@ -64,23 +63,33 @@ struct ServerSettings: View {
         }
         .navigationTitle("Media Servers")
         .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            for task in tests.values { task.cancel() }
+            tests.removeAll()
+        }
     }
 
-    private func testConnections() async {
-        testing = true
-        defer { testing = false }
-        for server in MediaServer.allCases {
-            // Probe ICC via login.php (matching FLUX desktop) so it responds quickly instead of hanging.
-            let probeURL: URL? = server == .icc
-                ? URL(string: "http://10.16.100.244/login.php")
-                : server.categories.first?.url
-            guard let url = probeURL else { continue }
-            let start = Date()
-            do {
-                _ = try await Catalog.request(URLRequest(url: url, timeoutInterval: 4))
-                diagnostics[server.rawValue] = "\(Int(Date().timeIntervalSince(start) * 1000)) ms"
-            } catch { diagnostics[server.rawValue] = "Unavailable" }
+    private func testConnection(_ server: MediaServer) {
+        guard tests[server] == nil else { return }
+        tests[server] = Task { @MainActor in
+            let result = await Self.probe(server)
+            guard !Task.isCancelled else { return }
+            diagnostics[server] = result
+            tests[server] = nil
         }
+    }
+
+    private nonisolated static func probe(_ server: MediaServer) async -> String {
+        // ICC's login page is the lightweight reachability check used on desktop.
+        let endpoint = server == .icc ? URL(string: "http://10.16.100.244/login.php") : server.categories.first?.url
+        guard let endpoint else { return "Unavailable" }
+        let start = ProcessInfo.processInfo.systemUptime
+        do {
+            let request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+            _ = try await Catalog.request(request)
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            return "\(Int(elapsed * 1000)) ms"
+        } catch { return "Unavailable" }
     }
 }
 
