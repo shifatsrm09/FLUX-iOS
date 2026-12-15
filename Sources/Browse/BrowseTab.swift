@@ -288,6 +288,9 @@ struct BrowseTab: View {
                     .padding(.bottom, 2)
             }
         }
+        if let package = MCUPackage.catalog {
+            PackageSection(package: package, play: play, actions: actions)
+        }
         categories(server.rawValue, server.categories, kind: server.kind)
             .padding(.horizontal, 16)
     }
@@ -330,7 +333,7 @@ struct BrowseTab: View {
     }
 }
 
-private extension View {
+extension View {
     func posterMenu(item: MediaItem, actions: @escaping (MediaItem) -> AnyView) -> some View {
         contentShape(.interaction, Rectangle())
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10))

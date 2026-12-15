@@ -325,6 +325,67 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     private var openingSince = Date()
+    private var packageBackups: ArraySlice<URL>?
+    private var sourceStarted = 0.0
+    private var lastAdvance = 0.0
+    private var sourceTime = -1
+
+    private func openSource(_ source: URL) {
+        sourceStarted = ProcessInfo.processInfo.systemUptime
+        lastAdvance = sourceStarted
+        sourceTime = -1
+        bufferProgress = 1
+        openingSince = Date()
+        player.media = VLCMedia(url: source)
+        if let equalizerPreset { setEqualizer(equalizerPreset) }
+        aspectOption.apply(to: player)
+        player.play()
+    }
+
+    private func packageStalled(_ state: VLCMediaPlayerState, now: Double) -> Bool {
+        guard packageBackups != nil, !finished else { return false }
+        let time = Int(player.time.intValue)
+        if pauseRequested || partyPausedTime != nil || state == .paused {
+            lastAdvance = now
+            return false
+        }
+        if state == .playing && time > 0 && time != sourceTime {
+            sourceTime = time
+            lastAdvance = now
+        }
+        // Ignore the old source's stop event during a handoff and normal EOF.
+        if state == .stopped && sourceTime > 0 && lastPosition >= 0.97 { return false }
+        if state == .stopped && now - lastAdvance > 1 { return true }
+        return now - lastAdvance > 15
+    }
+
+    private func resetSourceTracks() {
+        audioTracks = []
+        subtitleTracks = []
+        audioSignature = []
+        subtitleSignature = []
+        audioChoiceMade = false
+        subtitleChoiceMade = false
+        if let keys = preferenceKeys {
+            pendingExternalSubtitle = preferences.externalSubtitles?[keys.video].map {
+                PlaybackPreferences.subtitleDirectory.appendingPathComponent($0)
+            }
+        }
+    }
+
+    private func tryBackup() -> Bool {
+        guard let next = packageBackups?.popFirst() else { return false }
+        pendingPosition = seekTarget ?? lastPosition
+        seekTarget = nil
+        seekIssuedAt = nil
+        playing = false
+        seekable = false
+        loading = true
+        resetSourceTracks()
+        updateNowPlaying(force: true)
+        openSource(next)
+        return true
+    }
 
     func start(_ media: MediaItem, history: PlaybackHistory, keys: (scope: String, video: String), landscape: Bool) {
         let url = media.url
@@ -339,19 +400,11 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         self.history = history
         preferenceKeys = keys
         preferences = PlaybackPreferences.load(keys.scope)
-        pendingExternalSubtitle = (preferences.externalSubtitles?[keys.video]).map {
-            PlaybackPreferences.subtitleDirectory.appendingPathComponent($0)
-        }
         landscapeMode = landscape
         aspectOption = savedAspect(landscape: landscape)
         partyPausedTime = nil
         finished = false
-        audioTracks = []
-        subtitleTracks = []
-        audioSignature = []
-        subtitleSignature = []
-        audioChoiceMade = false
-        subtitleChoiceMade = false
+        resetSourceTracks()
         player.delegate = self
         pauseRequested = false
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
@@ -363,8 +416,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         if !durationMilliseconds.isFinite || durationMilliseconds < 0 { durationMilliseconds = 0 }
         lastPosition = pendingPosition
         position = pendingPosition
-        bufferProgress = 1
-        openingSince = Date()
+        packageBackups = MCUPackage.sources[url]?.dropFirst()
         elapsed = "0:00"
         durationText = "--:--"
         remainingText = "--:--"
@@ -373,11 +425,8 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         updateTimeLabels(initial: true)
         failed = false
         loading = true
-        player.media = VLCMedia(url: url)
+        openSource(url)
         updateNowPlaying(force: true)
-        if let equalizerPreset { setEqualizer(equalizerPreset) }
-        aspectOption.apply(to: player)
-        player.play()
         TelepartySession.shared.opened(MediaItem(title: url.lastPathComponent, url: url))
     }
 
@@ -557,12 +606,18 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                                       fillsContainer: player.videoFitMode == .larger)
         let length = Double(player.media?.length.intValue ?? 0)
         if length > 0 { durationMilliseconds = length }
-        if !failed && (state == .error || (loading && Date().timeIntervalSince(openingSince) > 45 && !player.isPlaying)) {
+        let timedOut = packageBackups == nil
+            ? loading && Date().timeIntervalSince(openingSince) > 45 && !player.isPlaying
+            : packageStalled(state, now: now)
+        // VLC can still expose the previous error just after changing media.
+        let error = state == .error && (packageBackups == nil || now - sourceStarted > 0.4)
+        if !failed && (error || timedOut) && (packageBackups == nil || (!pauseRequested && partyPausedTime == nil && !finished)) {
+            if tryBackup() { return }
             failed = true
             loading = false
             player.stop()
         } else if !failed {
-            let nextLoading = state == .opening || (state == .playing && bufferProgress < 1)
+            let nextLoading = (packageBackups != nil && sourceTime < 0 && !pauseRequested && !finished) || state == .opening || (state == .playing && bufferProgress < 1)
             if loading != nextLoading { loading = nextLoading }
             if state == .playing && player.isSeekable && pendingPosition > 0 {
                 let target = pendingPosition
