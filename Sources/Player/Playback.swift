@@ -416,7 +416,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         if !durationMilliseconds.isFinite || durationMilliseconds < 0 { durationMilliseconds = 0 }
         lastPosition = pendingPosition
         position = pendingPosition
-        packageBackups = MCUPackage.sources[url]?.dropFirst()
+        packageBackups = MediaPackage.sources[url]?.dropFirst()
         elapsed = "0:00"
         durationText = "--:--"
         remainingText = "--:--"

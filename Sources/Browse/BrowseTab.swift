@@ -294,8 +294,8 @@ struct BrowseTab: View {
                     .padding(.bottom, 2)
             }
         }
-        if let package = MCUPackage.catalog {
-            PackageSection(package: package, play: play, actions: actions)
+        if !MediaPackage.catalogs.isEmpty {
+            PackageSection(play: play, actions: actions)
         }
     }
 

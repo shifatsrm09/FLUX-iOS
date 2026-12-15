@@ -5,7 +5,7 @@ source tools/env.sh
 {
     sed '/^enum Catalog {/,$d' Sources/Catalog/Catalog.swift
     cat Sources/Catalog/PosterFamily.swift Sources/Player/EpisodePlaylist.swift
-    sed -n '/^struct MCUPackage:/,/^}/p' Sources/Browse/MCUPackage.swift
+    sed -n '/^struct MediaPackage:/,/^}/p' Sources/Browse/MediaPackage.swift
     cat <<'SWIFT'
 enum VLCMediaPlayerState { case stopped, opening, playing, paused }
 struct Watchdog {
@@ -35,7 +35,42 @@ enum Catalog {
         return try! JSONDecoder().decode(type, from: Data(contentsOf: url))
     }
 }
-let package = MCUPackage.catalog!
+let dc = MediaPackage.catalogs.first { $0.title == "DCU" }!
+precondition(dc.phases.map(\.title) == ["Animation", "Live Action"])
+let animation = dc.phases[0].sections!
+let dcTitles = dc.phases[0].allEntries
+let live = dc.phases[1].allEntries
+precondition(live.map(\.id) == Array(1...68))
+precondition(dc.phases[1].sections!.map { $0.allEntries.count } == [19,3,17,5,6,18])
+precondition(live.filter { !$0.available }.map(\.id) == [6,44,50])
+precondition(live.filter { $0.comingSoon == true }.map(\.id) == [44,50])
+for entry in live where entry.title == "Peacemaker" {
+    precondition(entry.episodes?.count == 8)
+    precondition(entry.episodes!.allSatisfy { $0.season == entry.season })
+}
+precondition(dcTitles.map(\.id) == Array(1...89))
+precondition(animation.map { $0.allEntries.count } == [12,13,10,38,16])
+precondition(dcTitles.filter { !$0.available }.map(\.id) == [10,74,81,82])
+var checked = Set<URL>()
+for entry in dcTitles + live where entry.available {
+    let videos = entry.videos
+    precondition(videos.count == entry.sourceGroups.count)
+    for (video, group) in zip(videos, entry.sourceGroups) {
+        precondition(MediaPackage.sources[video.url] == group)
+        for url in group { precondition(checked.insert(url).inserted) }
+    }
+    guard entry.series == true else {
+        precondition(entry.singleVideo != nil)
+        continue
+    }
+    for season in Dictionary(grouping: videos, by: \.detail).values {
+        let first = entry.playable(season[0], queue: season)
+        let queue = EpisodePlaylist.ordered(for: first, among: season)
+        precondition(queue.map(\.url) == season.map(\.url), entry.title + " " + (first.detail ?? ""))
+    }
+}
+print("PASS: DCU folders, single-tap films, unavailable cards, season queues and \(checked.count) distinct links")
+let package = MediaPackage.catalogs.first { $0.title == "MCU" }!
 let entries = package.phases.flatMap(\.entries)
 precondition(package.phases.map { $0.entries.count } == [9,12,36,2,18,15,9])
 precondition(entries.map(\.id) == Array(1...101))
@@ -48,7 +83,7 @@ for entry in entries where entry.available {
     for (index, url) in primary.enumerated() {
         let expected = [entry.dhkFiles, entry.circleFiles, entry.iccFiles]
             .filter { $0.count == primary.count }.map { $0[index] }
-        precondition(MCUPackage.sources[url] == expected)
+        precondition(MediaPackage.sources[url] == expected)
     }
     precondition(entry.singleVideo?.url == (primary.count == 1 ? primary.first : nil), entry.title)
     let videos = entry.videos
