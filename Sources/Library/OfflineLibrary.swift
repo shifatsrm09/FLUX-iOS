@@ -240,8 +240,8 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         } catch { self.error = error.localizedDescription }
     }
 
-    func downloadedEpisodes(for item: MediaItem) -> [MediaItem] {
-        EpisodePlaylist.downloaded(for: item, records: records, local: localIndex)
+    func episodeContext(for item: MediaItem) -> EpisodeContext {
+        EpisodeContext(item, records: records, local: localIndex)
     }
 
     func localItem(_ id: UUID) -> MediaItem? {
@@ -386,7 +386,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         guard let index = downloadIndex(for: item.url),
               let url = localURL(records[index]), files.fileExists(atPath: url.path) else { return item }
         var local = MediaItem(title: item.title, url: url, poster: item.poster, posterTitle: item.posterTitle, detail: item.detail)
-        local.episodes = item.episodes
+        local.episodes = item.episodes ?? records[index].item.episodes
         local.artworkSource = item.url
         local.artworkParents = item.artworkParents ?? records[index].item.artworkParents
         return local
@@ -577,7 +577,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             guard let url = localURL(record) else { continue }
             index[record.id] = MediaItem(title: record.item.title, url: url, poster: record.item.poster,
                                          posterTitle: record.item.posterTitle, detail: record.item.detail,
-                                         artworkSource: record.item.url,
+                                         episodes: record.item.episodes, artworkSource: record.item.url,
                                          artworkParents: record.item.artworkParents ?? record.folders?.reversed().map { PosterNode($0.item) })
         }
         guard localIndex != index else { return }

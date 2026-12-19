@@ -113,7 +113,7 @@ func testFolderGroups() throws {
     resumed.episodes = [.init(title: "Dexter S4E4", url: downloaded[3].item.url, season: "Season 4")]
     let expected = downloaded.prefix(13).map { local[$0.id]!.url }
     for saved in [resumed, local[downloaded[3].id]!] {
-        let queue = EpisodePlaylist.downloaded(for: saved, records: downloaded.reversed(), local: local)
+        let queue = EpisodeContext(saved, records: downloaded.reversed(), local: local).resolve()
         precondition(queue.map(\.url) == expected)
         precondition(EpisodeQueue(queue).indices[saved.url] == 3)
     }
@@ -122,14 +122,61 @@ func testFolderGroups() throws {
         copy.folders = [s4]
         return copy
     }
-    precondition(EpisodePlaylist.downloaded(for: resumed, records: onlySeason, local: local).map(\.url) == Array(expected.prefix(12)))
+    precondition(EpisodeContext(resumed, records: onlySeason, local: local).resolve().map(\.url) == Array(expected.prefix(12)))
     let flat = onlySeason.map { row in
         var copy = row
         copy.folders = [dexter]
         return copy
     }
-    precondition(EpisodePlaylist.downloaded(for: resumed, records: flat, local: local).map(\.url) == Array(expected.prefix(12)))
+    precondition(EpisodeContext(resumed, records: flat, local: local).resolve().map(\.url) == Array(expected.prefix(12)))
     print("PASS: Dexter S4E4 from stale or absent history, full series and season-only, local URLs and ordering")
+    // Mix stream and local identities, as happens after resuming a cached search result.
+    let seasonFolder = MediaItem(title: "Season 4", url: URL(string: "https://example.org/Dexter/Season%204/")!, kind: .directory)
+    let rows = (1...12).map { n in
+        MediaItem(title: n == 4 ? "The fourth episode" : "Dexter.S04E\(n)",
+                  url: seasonFolder.url.appendingPathComponent("\(n).mkv")).withPosterParent(seasonFolder)
+    }
+    var partial = Array(downloaded.prefix(2))
+    partial[0].item = rows[3]
+    partial[1].item = rows[4]
+    let one = MediaItem.EpisodeReference(title: rows[3].title, url: rows[3].url, season: nil)
+    var resume = rows[3]
+    resume.episodes = [one]
+    let fromLibrary = local[partial[0].id]!
+    var search = rows[3]
+    search.episodes = rows.map { .init(title: $0.title, url: $0.url, season: $0.detail) }
+    for start in [fromLibrary, resume, rows[3], search] {
+        let ctx = EpisodeContext(start, records: partial, local: local)
+        precondition(ctx.parent?.url == seasonFolder.url)
+        let result = ctx.resolve(listing: rows + rows)
+        precondition(result.count == 12 && Set(result.map(EpisodeContext.key)) == Set(rows.map(\.url)))
+        precondition(result.contains { $0.url == start.url })
+        precondition(result.contains { $0.url == local[partial[1].id]!.url })
+        precondition(!ctx.containsCurrent(Array(rows.prefix(2))))
+    }
+    let cache = EpisodeContext(fromLibrary, records: partial, local: local)
+    precondition(cache.resolve(listing: rows, offline: true).count == 2)
+    precondition(cache.resolve(listing: Array(rows.prefix(2))).count == 2)
+    for kind in [MediaItem.Kind.icc, .circlePost] {
+        let post = MediaItem(title: "Dexter", url: URL(string: "https://example.org/post/1")!, kind: kind)
+        let listing = ["Pilot", "Second", "Third"].map {
+            MediaItem(title: $0, url: URL(string: "https://video.example.org/\($0)")!, detail: "Season 1").withPosterParent(post)
+        }
+        let ctx = EpisodeContext(listing[1], records: [], local: [:])
+        precondition(ctx.parent?.kind == kind && ctx.resolve(listing: listing).count == 3)
+        var named = listing[1]
+        named.detail = nil
+        named.episodes = listing.map { .init(title: $0.title, url: $0.url, season: nil) }
+        let saved = EpisodeContext(named, records: [], local: [:])
+        precondition(saved.resolve().count == 3)
+    }
+    let mixed = ["Dexter.S04E01", "Dexter.S04E02", "Dexter.New.Blood.S01E03", "Other (2004)"].enumerated().map {
+        MediaItem(title: $0.element, url: URL(string: "https://example.org/mixed/\($0.offset).mkv")!)
+    }
+    var bookmark = mixed[0]
+    bookmark.posterTitle = "Dexter (2006)"
+    precondition(EpisodeContext(bookmark, records: [], local: [:]).resolve(listing: mixed).map(\.url) == mixed.prefix(2).map(\.url))
+    print("PASS: partial cache, stale resume, bookmark, Library, search, provider posts, offline filtering and mixed shows")
     for status in ["Downloading","Queued","Paused","Pausing","Failed","Complete"] {
         let restored = record("E01", [moon], status).statusWithoutTask
         precondition(restored == (status == "Downloading" ? "Queued" : status == "Pausing" ? "Paused" : status))

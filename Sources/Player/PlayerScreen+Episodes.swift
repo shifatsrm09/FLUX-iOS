@@ -97,12 +97,11 @@ extension PlayerScreen {
     func playEpisode(_ episode: MediaItem) {
         guard !connections.offline || episode.url.isFileURL else { return }
         var selected = episode
-        // Folder rows carry lightweight references. Restore the series context
-        // so resuming a card can rebuild the same episode sidebar.
-        if let references = item.episodes, references.contains(where: { $0.url == episode.url }) {
-            selected.episodes = references
-            selected.artworkParents = selected.artworkParents ?? item.artworkParents
-            selected.posterTitle = selected.posterTitle ?? item.posterTitle
+        // Save stable stream identities, never the UUID filenames of cached copies.
+        if episodes.count > 1 {
+            selected.episodes = episodes.map {
+                MediaItem.EpisodeReference(title: $0.title, url: EpisodeContext.key($0), season: $0.detail)
+            }
         }
         currentItem = selected
         startVideo(selected)

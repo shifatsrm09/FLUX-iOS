@@ -9,6 +9,7 @@ enum EpisodePlaylist {
     private struct Entry {
         let media: MediaItem
         let series: String
+        let filenameSeries: String
         let season: Int?
         let number: Int?
 
@@ -27,11 +28,13 @@ enum EpisodePlaylist {
             let prefix = match.flatMap { Range($0.range, in: title) }.map { String(title[..<$0.lowerBound]) } ?? ""
             // A poster alone may describe alternate encodes of a movie.
             let name = number != nil || !detail.isEmpty ? (item.posterTitle ?? prefix) : ""
+            filenameSeries = prefix.lowercased().filter { $0.isLetter || $0.isNumber }
             series = name.lowercased().filter { $0.isLetter || $0.isNumber }
         }
     }
 
-    static func ordered(for current: MediaItem, among candidates: [MediaItem]) -> [MediaItem] {
+    static func ordered(for current: MediaItem, among candidates: [MediaItem],
+                        confirmed: [MediaItem] = []) -> [MediaItem] {
         let anchor = Entry(current)
         let parent = current.url.deletingLastPathComponent()
         // Number-only names can be grouped inside a known series folder, never
@@ -40,15 +43,17 @@ enum EpisodePlaylist {
             of: #"(?i)^(season|s)[ ._:-]*\d+$"#, options: .regularExpression
         ) != nil
         var seen: Set<URL> = [current.url]
-        var entries = [anchor]
+        var entries = [anchor] + confirmed.map(Entry.init)
         for candidate in candidates where candidate.kind == .video && seen.insert(candidate.url).inserted {
             let other = Entry(candidate)
             let sameSeries = !anchor.series.isEmpty && anchor.series == other.series
+            let sameFilename = !anchor.filenameSeries.isEmpty && anchor.filenameSeries == other.filenameSeries
+                && (current.posterTitle == nil || candidate.posterTitle == nil)
             let numberedSiblings = scoped && anchor.series.isEmpty && other.series.isEmpty &&
                 anchor.number != nil && other.number != nil && candidate.url.deletingLastPathComponent() == parent
             let sameSeasonList = current.episodes != nil && anchor.season != nil && other.season != nil &&
                 anchor.series.isEmpty && other.series.isEmpty
-            guard sameSeries || numberedSiblings || sameSeasonList else { continue }
+            guard sameSeries || sameFilename || numberedSiblings || sameSeasonList else { continue }
             entries.append(other)
         }
         return entries.sorted { left, right in

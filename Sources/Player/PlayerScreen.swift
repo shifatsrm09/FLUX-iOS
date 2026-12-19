@@ -13,7 +13,10 @@ struct PlayerScreen: View {
     let onEpisodeChange: (MediaItem) -> Void
     @State var playlist = EpisodeQueue([])
     var episodes: [MediaItem] { playlist.items }
-    @State private var roomEpisodeSource: MediaItem?
+    @State private var episodeRefresh = UUID()
+    @State private var episodeRevision = -1
+    @State private var loadingEpisodes = false
+    @State private var retryEpisodes = false
     @State var currentItem: MediaItem?
     @State var searchSubtitle = false
     @State var importSubtitle = false
@@ -308,34 +311,13 @@ struct PlayerScreen: View {
             updateRemoteEpisodes()
             scheduleControlsAutoHide()
         }
-        .task(id: roomEpisodeSource?.url) {
-            let source = roomEpisodeSource ?? item
-            let candidates: [MediaItem]
-            if source.url.isFileURL {
-                let local = OfflineLibrary.shared.downloadedEpisodes(for: source)
-                playlist = EpisodeQueue(connections.offline ? local.filter { $0.url.isFileURL } : local)
-                updateRemoteEpisodes()
-                return
+        .task(id: episodeRefresh) { await loadEpisodes(episodeRefresh) }
+        .onChange(of: connections.offline) { _ in episodeRefresh = UUID() }
+        .onChange(of: showPlaylist) { open in
+            if open && !loadingEpisodes &&
+                (retryEpisodes || episodes.count < 2 || episodeRevision != OfflineLibrary.shared.itemsRevision) {
+                episodeRefresh = UUID()
             }
-            if let references = source.episodes {
-                let history = OfflineLibrary.shared.history(for: source.url)
-                candidates = references.compactMap { reference in
-                    guard !history.matches(reference.url) else { return nil }
-                    return MediaItem(title: reference.title, url: reference.url,
-                                     posterTitle: source.posterTitle, detail: reference.season)
-                }
-            } else {
-                let parent = MediaItem(title: "Episodes", url: source.url.deletingLastPathComponent(), kind: .directory)
-                candidates = (try? await Catalog.listing(parent)) ?? []
-            }
-            guard !Task.isCancelled else { return }
-            playlist = EpisodeQueue(EpisodePlaylist.ordered(for: source, among: candidates))
-            updateRemoteEpisodes()
-        }
-        .onChange(of: connections.offline) { offline in
-            guard offline, (currentItem ?? item).url.isFileURL else { return }
-            playlist = EpisodeQueue(episodes.filter { $0.url.isFileURL })
-            updateRemoteEpisodes()
         }
         .onReceive(playback.remoteEpisode) { direction in
             guard playback.currentURL == (currentItem ?? item).url,
@@ -370,11 +352,47 @@ struct PlayerScreen: View {
                   media.url != (currentItem ?? item).url else { return }
             if playlist.indices[media.url] == nil {
                 playlist = EpisodeQueue([])
-                roomEpisodeSource = media
+                episodeRefresh = UUID()
             }
             currentItem = media
             if playback.currentURL != media.url { startVideo(media) }
             onEpisodeChange(media)
+        }
+    }
+
+    @MainActor
+    private func loadEpisodes(_ request: UUID) async {
+        let source = currentItem ?? item
+        let library = OfflineLibrary.shared
+        let context = library.episodeContext(for: source)
+        let offline = connections.offline
+        loadingEpisodes = true
+        retryEpisodes = false
+        defer { if request == episodeRefresh { loadingEpisodes = false } }
+
+        func publish(_ latest: EpisodeContext, _ listing: [MediaItem]) {
+            let rows = latest.resolve(listing: listing, offline: offline, preferLocal: !party.active)
+            playlist = EpisodeQueue(rows)
+            episodeRevision = library.itemsRevision
+            updateRemoteEpisodes()
+        }
+        // Keep a populated queue visible during retries. Never switch the URL
+        // under the running VLC player when a download finishes.
+        if offline || context.parent == nil || episodes.count < 2 || episodeRevision != library.itemsRevision {
+            publish(context, [])
+        }
+        guard !offline, let parent = context.parent else { return }
+        do {
+            let listing = try await Catalog.listing(parent)
+            guard !Task.isCancelled, request == episodeRefresh,
+                  source.url == (currentItem ?? item).url else { return }
+            guard context.containsCurrent(listing) else {
+                retryEpisodes = true
+                return
+            }
+            publish(library.episodeContext(for: source), listing)
+        } catch {
+            if request == episodeRefresh { retryEpisodes = true }
         }
     }
 
