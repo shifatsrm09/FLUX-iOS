@@ -7,4 +7,20 @@ if [[ -f .tools/vlckit-path ]]; then export FLUX_VLCKIT_PATH="$(cat .tools/vlcki
 UDID="${1:-}"
 DEVICE_ARGS=(--usb)
 [[ -n "$UDID" ]] && DEVICE_ARGS+=(--udid "$UDID")
-exec xtool dev run "${DEVICE_ARGS[@]}"
+
+# Retry only transient authentication failures before installation.
+log="$(mktemp "$ROOT/.tools/dinstall.XXXXXXXX")"
+trap 'rm -f "$log"' EXIT
+for attempt in 1 2 3 4; do
+    if xtool dev run "${DEVICE_ARGS[@]}" 2>&1 | tee "$log"; then
+        exit 0
+    else
+        status=$?
+    fi
+    if (( attempt == 4 )) || ! grep -Eq 'DeveloperAPIXcodeAuthMiddleware.*(HTTPClientError.deadlineExceeded|mac-ani\.jkcoxson\.com/v3/get_headers failed: HTTP 50[234])' "$log"; then
+        exit "$status"
+    fi
+    delay=$((5 << (attempt - 1)))
+    echo "Provisioning service unavailable. Retrying in ${delay}s ($((attempt + 1))/4)..." >&2
+    sleep "$delay"
+done

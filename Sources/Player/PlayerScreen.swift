@@ -38,8 +38,7 @@ struct PlayerScreen: View {
     @State private var showBrightnessHUD = false
     @State private var showVolumeHUD = false
     @State private var centerHUDText: String?
-    @State private var leftSeekHUD = false
-    @State private var rightSeekHUD = false
+    @State private var seekSeconds = 0
     @State private var hudWorkItem: DispatchWorkItem?
     @State var hideControlsWorkItem: DispatchWorkItem?
     @AppStorage("autoplayNext") private var autoplayNext = true
@@ -77,8 +76,8 @@ struct PlayerScreen: View {
                 brightness: $brightness,
                 volume: $volume,
                 onSingleTap: handleSingleTap,
-                onDoubleTapLeft: { handleDoubleTapSeek(-Double(skipSeconds), isLeft: true) },
-                onDoubleTapRight: { handleDoubleTapSeek(Double(skipSeconds), isLeft: false) },
+                onDoubleTapLeft: { handleDoubleTapSeek(-skipSeconds) },
+                onDoubleTapRight: { handleDoubleTapSeek(skipSeconds) },
                 onTwoFingerTap: handleTwoFingerTap,
                 onBrightnessDrag: { value in
                     setBrightness(value)
@@ -116,41 +115,24 @@ struct PlayerScreen: View {
                     }
                     .buttonStyle(.plain)
                 }
+            } else if seekSeconds != 0 {
+                Text(String(format: "%@ %02d:%02d", seekSeconds < 0 ? "⇐" : "⇒",
+                            abs(seekSeconds) / 60, abs(seekSeconds) % 60))
+                    .font(.system(size: 15.2, weight: .regular).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11.2)
+                    .padding(.vertical, 6.4)
+                    .background(Color(white: 0.1).opacity(0.82), in: Capsule())
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                    .task(id: seekSeconds) {
+                        do { try await Task.sleep(for: .milliseconds(850)) }
+                        catch { return }
+                        withAnimation(.easeOut(duration: 0.16)) { seekSeconds = 0 }
+                    }
             } else if playback.loading {
                 LoadingIndicator(label: "Loading video")
-            }
-
-            // Double-tap seek feedback indicators
-            HStack {
-                if leftSeekHUD {
-                    VStack(spacing: 4) {
-                        Image(systemName: "gobackward.\(skipSeconds)")
-                            .font(.system(size: 26, weight: .semibold))
-                        Text("-\(skipSeconds)s")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(16)
-                    .background(.black.opacity(0.5), in: Circle())
-                    .padding(.leading, 40)
-                }
-                Spacer()
-                if rightSeekHUD {
-                    VStack(spacing: 4) {
-                        Image(systemName: "goforward.\(skipSeconds)")
-                            .font(.system(size: 26, weight: .semibold))
-                        Text("+\(skipSeconds)s")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(16)
-                    .background(.black.opacity(0.5), in: Circle())
-                    .padding(.trailing, 40)
-                }
-            }
-            .allowsHitTesting(false)
-
-            if let hud = centerHUDText {
+            } else if let hud = centerHUDText {
                 Text(hud)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
@@ -397,6 +379,7 @@ struct PlayerScreen: View {
     }
 
     func startVideo(_ media: MediaItem) {
+        seekSeconds = 0
         let library = OfflineLibrary.shared
         let history = library.history(for: media.url)
         let keys = library.playbackKeys(for: media, history: history)
@@ -428,17 +411,12 @@ struct PlayerScreen: View {
         }
     }
 
-    private func handleDoubleTapSeek(_ seconds: Double, isLeft: Bool) {
-        guard !controlsLocked, playback.seekable else { return }
-        playback.jump(seconds)
-        withAnimation(.easeOut(duration: 0.15)) {
-            if isLeft { leftSeekHUD = true } else { rightSeekHUD = true }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
-            withAnimation(.easeIn(duration: 0.2)) {
-                if isLeft { leftSeekHUD = false } else { rightSeekHUD = false }
-            }
-        }
+    private func handleDoubleTapSeek(_ seconds: Int) {
+        guard !controlsLocked, playback.seekable, !playback.failed else { return }
+        playback.jump(Double(seconds))
+        centerHUDText = nil
+        let total = seekSeconds.signum() == seconds.signum() ? seekSeconds + seconds : seconds
+        withAnimation(.easeOut(duration: 0.12)) { seekSeconds = total }
     }
 
     private func handleTwoFingerTap() {
@@ -468,6 +446,7 @@ struct PlayerScreen: View {
 
     func showCenterHUD(_ text: String) {
         withAnimation(.easeOut(duration: 0.16)) {
+            seekSeconds = 0
             centerHUDText = text
         }
         hudWorkItem?.cancel()

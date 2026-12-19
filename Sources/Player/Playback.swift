@@ -476,7 +476,9 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     func jump(_ seconds: Double) {
         guard player.isSeekable else { return }
         if durationMilliseconds > 0 {
-            seek((milliseconds + seconds * 1000) / durationMilliseconds)
+            // VLC may still report the old time during rapid double taps.
+            let base = seekTarget.map { $0 * durationMilliseconds } ?? milliseconds
+            seek((base + seconds * 1000) / durationMilliseconds)
             return
         }
         let target = max(0, milliseconds + seconds * 1000)
