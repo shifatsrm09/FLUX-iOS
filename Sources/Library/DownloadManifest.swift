@@ -10,9 +10,11 @@ struct DownloadRecord: Codable, Identifiable {
     var resumeData: Data?
     var cached: Bool = false
     var preferredFilename: String?
-    // PC file sharing can place a video anywhere under Documents.
+    // true = Files path under Documents, false = managed path under FLUX,
+    // nil on a completed file = legacy FLUX Downloads layout.
     var relativeToDocuments: Bool?
     var folders: [DownloadFolder]?
+    var ranges: DownloadRanges?
 
     var statusWithoutTask: String {
         if status == "Pausing" { return "Paused" }
@@ -21,8 +23,7 @@ struct DownloadRecord: Codable, Identifiable {
     }
 }
 
-// The primary stays compatible with existing installations. Keep a second,
-// private copy outside the Files-visible Downloads folder.
+// Store metadata privately, separate from the media visible in Files.
 struct DownloadManifest {
     let directory: URL
     let recoveryDirectory: URL

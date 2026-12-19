@@ -5,10 +5,11 @@ cd "$(dirname "$0")/.."
 source tools/env.sh
 {
     sed '/^enum Catalog {/,$d' Sources/Catalog/Catalog.swift
-    cat Sources/Library/{DownloadManifest,DownloadFolders,LibraryFiles}.swift
+    cat Sources/Library/{DownloadManifest,DownloadFolders,LibraryFiles,MediaStorage,DownloadRanges}.swift
     cat Sources/Catalog/PosterFamily.swift Sources/Player/EpisodePlaylist.swift Sources/Library/DownloadedEpisodes.swift
     cat <<'SWIFT'
 enum Catalog {
+    static let videoExtensions: Set<String> = ["mp4", "mkv", "mov"]
     static func circleStreamURL(_ url: URL) -> URL { url }
     static let root = MediaItem(title: "Moon Knight", url: URL(string: "https://example.org/moon")!, kind: .directory)
     static func listing(_ item: MediaItem) async throws -> [MediaItem] {
@@ -30,6 +31,8 @@ final class TransferFixture {
         func downloadTask(withResumeData data: Data) -> URLSessionDownloadTask { .init() }
     }
     let session = Session()
+    let probes: [UUID: Task<Void, Never>] = [:]
+    func startRanges(at index: Int, plan: DownloadRanges) {}
     var records = (1...12).map { DownloadRecord(id: UUID(), item: MediaItem(title: "Episode " + String($0),
         url: Catalog.root.url.appendingPathComponent(String($0)))) }
     var restoringTasks = true
@@ -292,5 +295,84 @@ func testFiles() async throws {
     print("PASS: 0 unchanged directories reread, 1 nested directory reread, staged copy, deletion and discovery")
 }
 try await testFiles()
+final class MigrationFixture {
+    let storage: MediaStorage
+    let files = FileManager.default
+    var records: [DownloadRecord]
+    var error: String?
+    var moved: [URL:URL] = [:]
+    func save() {}
+    func updateReferences(from source: URL, to target: URL, title: String?) { moved[source] = target }
+    init(_ storage: MediaStorage, _ records: [DownloadRecord]) {
+        self.storage = storage
+        self.records = records
+    }
+    func run() { migrateFiles() }
+SWIFT
+    sed -n '/^    private func migrateFiles()/,/^    }$/p' Sources/Library/OfflineLibrary.swift
+    cat <<'SWIFT'
+}
+func testStorage() async throws {
+    let files = FileManager.default
+    let temp = URL(fileURLWithPath: files.currentDirectoryPath).appendingPathComponent(".storage-" + UUID().uuidString)
+    defer { try? files.removeItem(at: temp) }
+    let real = temp.appendingPathComponent("Documents")
+    let alias = temp.appendingPathComponent("Alias")
+    try files.createDirectory(at: real, withIntermediateDirectories: true)
+    try files.createSymbolicLink(at: alias, withDestinationURL: real)
+    let storage = MediaStorage(documents: alias)
+    try storage.prepare()
+    precondition(files.fileExists(atPath: real.appendingPathComponent("FLUX/Put your media here.txt").path))
+    let pasted = real.appendingPathComponent("ঢাকা #100% [episode].mkv")
+    try Data("movie".utf8).write(to: pasted)
+    let scan = LibraryFiles()
+    let first = await scan.scan(alias, known: [:], extensions: ["mkv"])
+    precondition(first.additions.count == 1)
+    let file = first.additions[0]
+    let playback = storage.url(file)!
+    let content = try Data(contentsOf: playback)
+    precondition(content == Data("movie".utf8))
+    let second = await scan.scan(alias, known: [file.id: playback], extensions: ["mkv"])
+    precondition(second.additions.isEmpty && second.missing.isEmpty)
+    let stamp = try files.attributesOfItem(atPath: real.path)[.modificationDate]!
+    try files.removeItem(at: playback)
+    try files.setAttributes([.modificationDate: stamp], ofItemAtPath: real.path)
+    let deleted = await scan.scan(alias, known: [:], extensions: ["mkv"])
+    precondition(deleted.additions.isEmpty && !files.fileExists(atPath: pasted.path))
+    var record = DownloadRecord(id: UUID(), item: MediaItem(title: "Episode 1", url: URL(string: "https://example.org/1.mkv")!))
+    record.file = "../outside.mkv"
+    precondition(storage.url(record) == nil)
+    for season in 1...2 {
+        record.folders = ["Dexter", "Season " + String(season)].map {
+            DownloadFolder(MediaItem(title: $0, url: real.appendingPathComponent($0), kind: .directory))
+        }
+        for n in 1...12 {
+            record.item = MediaItem(title: "Episode " + String(n), url: record.item.url)
+            let dest = try storage.destination(for: record)
+            precondition(dest.file == "Dexter/Season " + String(season) + "/Episode " + String(n) + ".mkv")
+            try Data("movie".utf8).write(to: dest.url)
+            record.file = dest.file
+            precondition(storage.url(record) == dest.url)
+        }
+    }
+    let collision = try storage.destination(for: record)
+    precondition(collision.file == "Dexter/Season 2/Episode 12 (2).mkv")
+    try files.createDirectory(at: storage.legacy, withIntermediateDirectories: true)
+    let old = storage.legacy.appendingPathComponent(UUID().uuidString + ".mkv")
+    try Data("legacy".utf8).write(to: old)
+    record.file = old.lastPathComponent
+    let fixture = MigrationFixture(storage, [record])
+    fixture.run()
+    fixture.run()
+    let saved = fixture.records[0]
+    precondition(saved.id == record.id && saved.item.url == record.item.url && saved.file == collision.file)
+    precondition(fixture.moved[old] == collision.url && fixture.error == nil)
+    let migrated = try Data(contentsOf: storage.url(saved)!)
+    precondition(migrated == Data("legacy".utf8) && !files.fileExists(atPath: old.path))
+    print("PASS: legacy UUID migration, preserved stream identity, reference updates and repeat launch")
+    print("PASS: Files alias, special characters, deletion with stale listing, 24 organized episodes, collisions")
+}
+try await testStorage()
+
 SWIFT
 } | swift -

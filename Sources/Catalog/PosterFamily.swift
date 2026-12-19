@@ -43,7 +43,7 @@ extension MediaItem {
             return [folder(parent)] + (root.pathComponents.count > 1 ? [folder(root)] : [])
         }
         if Self.season(title) || (kind == .video && title.range(of: #"(?i)^(?:ep(?:isode)?|e)[ ._-]*\d+"#, options: .regularExpression) != nil) {
-            if parent.pathComponents.count > 1 && parent.lastPathComponent != "FLUX Downloads" {
+            if parent.pathComponents.count > 1 && !["FLUX", "FLUX Downloads"].contains(parent.lastPathComponent) {
                 return [folder(parent)]
             }
         }

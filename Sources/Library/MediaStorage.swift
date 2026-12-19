@@ -1,0 +1,77 @@
+import Foundation
+
+struct MediaStorage {
+    let documents: URL
+    private let files = FileManager.default
+    var root: URL { documents.appendingPathComponent("FLUX", isDirectory: true) }
+    var legacy: URL { documents.appendingPathComponent("FLUX Downloads", isDirectory: true) }
+
+    func prepare() throws {
+        try ensureDirectory(root)
+        let note = root.appendingPathComponent("Put your media here.txt")
+        if !files.fileExists(atPath: note.path) {
+            try Data("Put your media here. Videos in this folder and its subfolders appear in the FLUX Library.\n".utf8)
+                .write(to: note, options: .withoutOverwriting)
+        }
+    }
+
+    // Only allow paths within Documents. The old manifest was visible in Files.
+    func url(_ record: DownloadRecord) -> URL? {
+        guard let path = record.file else { return nil }
+        let base = record.relativeToDocuments == true ? documents : root
+        let names = path.components(separatedBy: "/")
+        guard names.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\0") }) else { return nil }
+        return names.reduce(base) { $0.appendingPathComponent($1, isDirectory: false) }
+    }
+
+    func validate(_ url: URL) throws {
+        // Resolve the existing parent first. A nonexistent leaf can prevent
+        // Foundation from resolving aliases higher up the path.
+        let base = documents.resolvingSymlinksInPath().standardizedFileURL
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        guard parent.path == base.path || parent.path.hasPrefix(base.path + "/"),
+              (try? files.destinationOfSymbolicLink(atPath: url.path)) == nil else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+    }
+
+    private func ensureDirectory(_ folder: URL) throws {
+        try validate(folder)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    private func clean(_ title: String, limit: Int) -> String {
+        let forbidden = CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
+        var name = title.components(separatedBy: forbidden).joined(separator: "-")
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        while name.utf8.count > limit { name.removeLast() }
+        return name.isEmpty ? "Video" : name
+    }
+
+    func destination(for record: DownloadRecord) throws -> (url: URL, file: String) {
+        try ensureDirectory(root)
+        var folder = root
+        var parts: [String] = []
+        for group in record.folders ?? [] {
+            let part = clean(group.title, limit: 120)
+            folder.appendPathComponent(part, isDirectory: true)
+            try ensureDirectory(folder)
+            parts.append(part)
+        }
+        let original = record.preferredFilename ?? record.item.title
+        let suffix = (original as NSString).pathExtension
+        let hasExtension = Catalog.videoExtensions.contains(suffix.lowercased())
+        let remote = record.item.url.pathExtension
+        let ext = hasExtension ? suffix : (Catalog.videoExtensions.contains(remote.lowercased()) ? remote : "mp4")
+        let stem = clean(hasExtension ? (original as NSString).deletingPathExtension : original, limit: 210)
+        var n = 1
+        while true {
+            let filename = (n == 1 ? stem : "\(stem) (\(n))") + "." + ext
+            let target = folder.appendingPathComponent(filename, isDirectory: false)
+            if !files.fileExists(atPath: target.path) {
+                return (target, (parts + [filename]).joined(separator: "/"))
+            }
+            n += 1
+        }
+    }
+}

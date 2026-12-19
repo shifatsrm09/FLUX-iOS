@@ -336,7 +336,20 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         sourceTime = -1
         bufferProgress = 1
         openingSince = Date()
-        player.media = VLCMedia(url: source)
+        // Pass the native path to libVLC for Files names containing %, #, spaces or Unicode.
+        if source.isFileURL {
+            let file = source.standardizedFileURL
+            guard FileManager.default.isReadableFile(atPath: file.path),
+                  let media = VLCMedia(path: file.path) else {
+                player.stop()
+                loading = false
+                failed = true
+                return
+            }
+            player.media = media
+        } else {
+            player.media = VLCMedia(url: source)
+        }
         if let equalizerPreset { setEqualizer(equalizerPreset) }
         aspectOption.apply(to: player)
         player.play()

@@ -6,7 +6,7 @@ import UIKit
 // download move synchronous: the file expires when the callback returns.
 @MainActor
 final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessionDownloadDelegate {
-    static let shared = OfflineLibrary(directory: URL.documentsDirectory.appendingPathComponent("FLUX Downloads", isDirectory: true))
+    static let shared = OfflineLibrary(storage: MediaStorage(documents: .documentsDirectory))
     @Published private(set) var records: [DownloadRecord] = []
     @Published private(set) var items: [MediaItem] = []
     @Published var error: String?
@@ -20,7 +20,8 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     private(set) var itemsRevision = 0
     private(set) var localURLs = Set<URL>()
     private let files = FileManager.default
-    private let directory: URL
+    private let storage: MediaStorage
+    private var directory: URL { storage.root }
     private let manifest: DownloadManifest
     private var restoringTasks = true
     private var stopCollecting = false
@@ -57,6 +58,8 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             Task { await collect(plan) }
         } catch { self.error = "Couldn’t restore folder downloads. \(error.localizedDescription)" }
     }
+    private let ranges = RangeTransfers()
+    private var probes: [UUID: Task<Void, Never>] = [:]
     private var session: URLSession!
     private var tasks: [UUID: URLSessionDownloadTask] = [:]
     private var backgroundCompletion: (() -> Void)?
@@ -65,6 +68,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         if session == nil { openLibrary() }
         guard session != nil else { completion(); return }
         backgroundCompletion = completion
+        finishBackgroundEvents()
     }
     var activeDownloadCount: Int {
         var roots = Set<URL>()
@@ -76,10 +80,10 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     }
     var storageBytes: Int64 { records.filter { $0.file != nil }.reduce(0) { $0 + $1.received } }
 
-    private init(directory: URL) {
-        self.directory = directory
+    private init(storage: MediaStorage) {
+        self.storage = storage
         manifest = DownloadManifest(
-            directory: directory,
+            directory: URL.applicationSupportDirectory.appendingPathComponent("Downloads", isDirectory: true),
             recoveryDirectory: URL.applicationSupportDirectory.appendingPathComponent("Download Recovery", isDirectory: true)
         )
         super.init()
@@ -88,9 +92,18 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
 
     private func openLibrary() {
         do {
+            try storage.prepare()
+            try files.createDirectory(at: manifest.directory, withIntermediateDirectories: true)
+            let old = storage.legacy.appendingPathComponent("downloads.json")
+            let primary = manifest.directory.appendingPathComponent("downloads.json")
+            if files.fileExists(atPath: old.path), !files.fileExists(atPath: primary.path) {
+                try storage.validate(old)
+                try files.moveItem(at: old, to: primary)
+            }
             let loaded = try manifest.load()
             records = loaded.records
             error = loaded.notice
+            migrateFiles()
         } catch {
             // Never reconcile an empty snapshot with background tasks or save
             // it over a manifest that is temporarily inaccessible.
@@ -102,14 +115,22 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         configuration.isDiscretionary = false
         // Submit the entire queue to iOS. The connection limit belongs to
         // URLSession so scheduling doesn't require FLUX to wake for every pair.
-        configuration.httpMaximumConnectionsPerHost = 2
+        configuration.httpMaximumConnectionsPerHost = 6
         // Each new request applies the current cellular preference.
         configuration.allowsCellularAccess = true
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
         session.getAllTasks { [weak self] existing in
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 for task in existing {
+                    if let (generation, slot) = RangeTransfers.identity(task) {
+                        if let download = task as? URLSessionDownloadTask,
+                           self.records.contains(where: { $0.ranges?.generation == generation && $0.status == "Downloading" }),
+                           task.state == .running || task.state == .suspended {
+                            self.ranges.attach(download, id: generation, slot: slot)
+                        } else { task.cancel() }
+                        continue
+                    }
                     guard let id = task.taskDescription.flatMap(UUID.init(uuidString:)),
                           let download = task as? URLSessionDownloadTask else { continue }
                     guard self.records.contains(where: {
@@ -138,6 +159,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
                 self.save()
                 self.startQueued()
                 self.restoreDiscovery()
+                self.finishBackgroundEvents()
             }
         }
         refreshItems()
@@ -160,6 +182,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
                }) ?? true {
                 records[index].folders = folders
                 records[index].cached = false
+                organizeExistingFile(at: index)
                 save()
             } else if !cached && records[index].cached {
                 records[index].cached = false
@@ -172,7 +195,26 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         let record = DownloadRecord(id: UUID(), item: item, cached: cached, folders: folders)
         records.append(record)
         save()
-        resume(record.id)
+        // Folder downloads already parallelize across files. Don't compete with
+        // the VLC stream for viewing cache downloads.
+        if !cached && folders == nil && !restoringTasks {
+            let id = record.id
+            let cellular = UserDefaults.standard.bool(forKey: "cellularDownloads")
+            records[records.count - 1].status = "Downloading"
+            probes[id] = Task {
+                let plan = await DownloadRanges.probe(item.url, cellular: cellular)
+                guard !Task.isCancelled, let index = records.firstIndex(where: { $0.id == id }) else { return }
+                probes[id] = nil
+                // Joining needs space for the parts and final file concurrently.
+                if let plan, let space = try? files.attributesOfFileSystem(forPath: directory.path),
+                   let free = space[.systemFreeSize] as? NSNumber, plan.size < free.int64Value / 2 {
+                    records[index].ranges = plan
+                }
+                resume(id)
+            }
+        } else {
+            resume(record.id)
+        }
     }
 
     func resume(_ id: UUID) {
@@ -180,6 +222,14 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         guard !restoringTasks else {
             records[index].status = "Queued"
             save()
+            return
+        }
+        guard probes[id] == nil else { return }
+        if let plan = records[index].ranges {
+            records[index].status = "Downloading"
+            records[index].expected = plan.size
+            save()
+            startRanges(at: index, plan: plan)
             return
         }
         let task: URLSessionDownloadTask
@@ -200,6 +250,18 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
 
     func pause(_ id: UUID) {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        if probes[id] != nil || records[index].ranges != nil {
+            probes.removeValue(forKey: id)?.cancel()
+            if let plan = records[index].ranges {
+                guard records[index].status == "Downloading", !ranges.isJoining(plan) else { return }
+                ranges.stop(plan)
+                records[index].received = plan.completed(in: manifest.directory).reduce(0) { $0 + Int64(plan.range($1).count) }
+            }
+            records[index].status = "Paused"
+            save()
+            finishBackgroundEvents()
+            return
+        }
         if records[index].status == "Queued", tasks[id] == nil {
             records[index].status = "Paused"
             save()
@@ -231,8 +293,25 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             return
         }
         do {
-            if let url = localURL(record), files.fileExists(atPath: url.path) { try files.removeItem(at: url) }
+            if let url = localURL(record) {
+                try storage.validate(url)
+                do {
+                    let attributes = try files.attributesOfItem(atPath: url.path)
+                    guard attributes[.type] as? FileAttributeType == .typeRegular else {
+                        throw CocoaError(.fileWriteNoPermission)
+                    }
+                    try files.removeItem(at: url)
+                } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                    // Already removed through Files.
+                }
+            }
+            probes.removeValue(forKey: id)?.cancel()
+            if let plan = record.ranges {
+                ranges.stop(plan)
+                plan.clean(in: manifest.directory)
+            }
             tasks.removeValue(forKey: id)?.cancel()
+            finishBackgroundEvents()
             records.removeAll { $0.id == id }
             if let url = localURL(record) { updateReferences(from: url, to: nil, title: nil) }
             save()
@@ -278,7 +357,11 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             return
         }
         do {
-            if let previous, previous != destination { try files.moveItem(at: previous, to: destination) }
+            if let previous, previous != destination {
+                try storage.validate(previous)
+                try storage.validate(destination)
+                try files.moveItem(at: previous, to: destination)
+            }
         } catch { self.error = "Couldn’t rename this file. \(error.localizedDescription)"; return }
         var updatedItem = MediaItem(
             title: filename,
@@ -338,7 +421,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
                 scanAgain = false
                 let revision = itemsRevision
                 let known = localIndex.mapValues(\.url)
-                let changes = await worker.scan(.documentsDirectory, known: known, extensions: Catalog.videoExtensions)
+                let changes = await worker.scan(storage.documents, known: known, extensions: Catalog.videoExtensions)
                 // A rename, import or completion during enumeration invalidates the snapshot.
                 guard revision == itemsRevision else { scanAgain = true; continue }
                 if !changes.additions.isEmpty || !changes.missing.isEmpty {
@@ -401,15 +484,20 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         Task {
             for url in urls where Catalog.videoExtensions.contains(url.pathExtension.lowercased()) {
                 let id = UUID()
-                let name = id.uuidString + "." + url.pathExtension
-                let target = directory.appendingPathComponent(name)
+                if url.standardizedFileURL.path.hasPrefix(storage.documents.standardizedFileURL.path + "/") {
+                    reloadLibrary()
+                    continue
+                }
                 let temporary = directory.appendingPathComponent("." + id.uuidString + ".partial")
                 do {
                     let size = try await worker.stage(url, at: temporary)
                     // Same-directory rename and metadata commit cannot interleave with a scan result.
-                    try files.moveItem(at: temporary, to: target)
-                    records.append(DownloadRecord(id: id, item: MediaItem(title: url.lastPathComponent, url: target),
-                                                  status: "Complete", received: size, expected: size, file: name))
+                    let item = MediaItem(title: url.lastPathComponent, url: url)
+                    let target = try storage.destination(for: DownloadRecord(id: id, item: item))
+                    try files.moveItem(at: temporary, to: target.url)
+                    records.append(DownloadRecord(id: id, item: MediaItem(title: target.url.lastPathComponent, url: target.url),
+                                                  status: "Complete", received: size, expected: size, file: target.file,
+                                                  relativeToDocuments: false))
                     save()
                     refreshItems()
                 } catch {
@@ -474,6 +562,9 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
 
     // Only visible transfer rows sample URLSession. Persist bytes at state transitions.
     func transferBytes(_ record: DownloadRecord) -> (received: Int64, expected: Int64) {
+        if let plan = record.ranges, record.status == "Downloading" {
+            return (ranges.progress(plan), plan.size)
+        }
         guard let task = tasks[record.id], task.countOfBytesReceived > 0 else {
             return (record.received, record.expected)
         }
@@ -489,6 +580,16 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        if let (generation, slot) = RangeTransfers.identity(downloadTask) {
+            guard let i = records.firstIndex(where: { $0.ranges?.generation == generation && $0.status == "Downloading" }),
+                  let plan = records[i].ranges,
+                  restoringTasks || ranges.active(downloadTask, id: generation, slot: slot) else { return }
+            do {
+                try ranges.accept(downloadTask, plan: plan, slot: slot, location: location, directory: manifest.directory)
+                if !restoringTasks { startRanges(at: i, plan: plan) }
+            } catch { fallbackToSingle(at: i, plan: plan) }
+            return
+        }
         guard let index = index(downloadTask) else { return }
         guard let response = downloadTask.response as? HTTPURLResponse,
               (200..<300).contains(response.statusCode),
@@ -497,15 +598,45 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             save()
             return
         }
-        let suffix = records[index].item.url.pathExtension
-        var name = records[index].preferredFilename ?? (records[index].id.uuidString + (suffix.isEmpty ? ".mp4" : "." + suffix))
-        if files.fileExists(atPath: directory.appendingPathComponent(name).path) {
-            name = records[index].id.uuidString + (suffix.isEmpty ? ".mp4" : "." + suffix)
+        finishFile(at: index, location: location)
+    }
+
+    private func startRanges(at index: Int, plan: DownloadRanges) {
+        ranges.start(plan, url: records[index].item.url, session: session, directory: manifest.directory,
+                     cellular: UserDefaults.standard.bool(forKey: "cellularDownloads")) { [weak self] result in
+            guard let self, let i = self.records.firstIndex(where: { $0.ranges?.generation == plan.generation }) else { return }
+            self.ranges.stop(plan)
+            self.records[i].ranges = nil
+            switch result {
+            case .success(let url): self.finishFile(at: i, location: url)
+            case .failure(let error):
+                self.records[i].status = "Failed"
+                self.error = error.localizedDescription
+                self.save()
+            }
+            plan.clean(in: self.manifest.directory)
+            self.finishBackgroundEvents()
         }
+    }
+
+    private func fallbackToSingle(at index: Int, plan: DownloadRanges) {
+        ranges.stop(plan)
+        plan.clean(in: manifest.directory)
+        records[index].ranges = nil
+        records[index].received = 0
+        records[index].expected = 0
+        resume(records[index].id)
+    }
+
+    private func finishFile(at index: Int, location: URL) {
         do {
-            try files.moveItem(at: location, to: directory.appendingPathComponent(name))
-            records[index].file = name
-            records[index].received = (try files.attributesOfItem(atPath: directory.appendingPathComponent(name).path)[.size] as? NSNumber)?.int64Value ?? 0
+            let target = try storage.destination(for: records[index])
+            let bytes = (try files.attributesOfItem(atPath: location.path)[.size] as? NSNumber)?.int64Value ?? 0
+            guard bytes > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            try files.moveItem(at: location, to: target.url)
+            records[index].file = target.file
+            records[index].relativeToDocuments = false
+            records[index].received = bytes
             records[index].expected = records[index].received
             records[index].status = "Complete"
             records[index].resumeData = nil
@@ -519,6 +650,12 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let (generation, slot) = RangeTransfers.identity(task) {
+            if error != nil, ranges.active(task, id: generation, slot: slot),
+               let i = records.firstIndex(where: { $0.ranges?.generation == generation }),
+               let plan = records[i].ranges { fallbackToSingle(at: i, plan: plan) }
+            return
+        }
         guard let index = index(task) else { return }
         if records[index].file == nil { snapshotTransfer(at: index) }
         // The pause callback owns the resume data and releases this slot.
@@ -546,11 +683,18 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         startQueued()
     }
 
+    private var eventsDelivered = false
+
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        DispatchQueue.main.async { [weak self] in
-            self?.backgroundCompletion?()
-            self?.backgroundCompletion = nil
-        }
+        eventsDelivered = true
+        finishBackgroundEvents()
+    }
+
+    private func finishBackgroundEvents() {
+        guard eventsDelivered, !restoringTasks, !ranges.assembling, let completion = backgroundCompletion else { return }
+        eventsDelivered = false
+        backgroundCompletion = nil
+        completion()
     }
 
     private func index(_ task: URLSessionTask) -> Int? {
@@ -567,8 +711,83 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     }
 
     private func localURL(_ record: DownloadRecord) -> URL? {
-        let root = record.relativeToDocuments == true ? URL.documentsDirectory : directory
-        return record.file.map { root.appendingPathComponent($0) }
+        storage.url(record)
+    }
+
+    // A cached episode or a previously downloaded season may be promoted
+    // to a series. Move the existing file rather than downloading it twice.
+    private func organizeExistingFile(at index: Int) {
+        let record = records[index]
+        guard let source = localURL(record), !record.item.url.isFileURL,
+              source != Playback.shared.currentURL else { return }
+        do {
+            try storage.validate(source)
+            let attributes = try files.attributesOfItem(atPath: source.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular else { return }
+            let target = try storage.destination(for: record)
+            guard source.deletingLastPathComponent() != target.url.deletingLastPathComponent() else { return }
+            try files.moveItem(at: source, to: target.url)
+            records[index].file = target.file
+            records[index].relativeToDocuments = false
+            updateReferences(from: source, to: target.url, title: nil)
+            refreshItems()
+        } catch {
+            self.error = "Kept \(record.item.title) in its original location. \(error.localizedDescription)"
+        }
+    }
+
+    private func migrateFiles() {
+        var migrated = records
+        var changed = false
+        for i in migrated.indices {
+            let record = migrated[i]
+            guard let path = record.file else { continue }
+            // Old managed files were relative to "FLUX Downloads". Files imports
+            // were already relative to Documents and must stay where the user put them.
+            if record.relativeToDocuments == nil {
+                migrated[i].relativeToDocuments = true
+                migrated[i].file = storage.legacy.lastPathComponent + "/" + path
+                changed = true
+            }
+            guard let source = storage.url(migrated[i]) else { continue }
+            var result = source
+            if record.relativeToDocuments == nil && files.fileExists(atPath: source.path) {
+                do {
+                    try storage.validate(source)
+                    let attributes = try files.attributesOfItem(atPath: source.path)
+                    guard attributes[.type] as? FileAttributeType == .typeRegular else { continue }
+                    let target = try storage.destination(for: record)
+                    try files.moveItem(at: source, to: target.url)
+                    migrated[i].file = target.file
+                    migrated[i].relativeToDocuments = false
+                    result = target.url
+                    updateReferences(from: source, to: result, title: nil)
+                } catch {
+                    self.error = "Kept \(record.item.title) in its original location. \(error.localizedDescription)"
+                }
+            }
+            if record.item.url.isFileURL && record.item.url != result {
+                let item = record.item
+                if item.url != source { updateReferences(from: item.url, to: result, title: nil) }
+                migrated[i].item = MediaItem(title: item.title, url: result, poster: item.poster,
+                    posterTitle: item.posterTitle, detail: item.detail, episodes: item.episodes,
+                    artworkParents: item.artworkParents)
+                changed = true
+            }
+        }
+        // Broken paths saved by earlier scans can leave two rows for the same file.
+        // Keep a server-backed row in preference to a discovered copy.
+        var registered = Set(migrated.filter { !$0.item.url.isFileURL }.compactMap { storage.url($0)?.standardizedFileURL.path })
+        migrated.removeAll { row in
+            guard row.item.url.isFileURL, let url = storage.url(row) else { return false }
+            return !registered.insert(url.standardizedFileURL.path).inserted
+        }
+        if changed || migrated.count != records.count {
+            records = migrated
+            save()
+        }
+        // rmdir fails safely if a Files copy arrived in the meantime.
+        _ = rmdir(storage.legacy.path)
     }
 
     private func refreshItems() {
