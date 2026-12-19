@@ -21,12 +21,34 @@ extension String {
 @main
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    static var orientationLock: UIInterfaceOrientationMask = .portrait
+    static private(set) var orientationLock: UIInterfaceOrientationMask = .portrait
+
+    // UIKit can query the root host before SwiftUI attaches its full-screen cover.
+    // Keep the application and host masks in sync throughout presentation.
+    static func setOrientation(_ mask: UIInterfaceOrientationMask, in window: UIWindow? = nil,
+                               request: UIInterfaceOrientationMask? = nil) {
+        orientationLock = mask
+        let activeWindow = window ?? UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?.keyWindow
+        var controller = activeWindow?.rootViewController
+        while let current = controller {
+            current.setNeedsUpdateOfSupportedInterfaceOrientations()
+            controller = current.presentedViewController
+        }
+        if let request, let scene = activeWindow?.windowScene {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: request)) { error in
+                NSLog("FLUX rotation request failed: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    static func restorePortrait() {
+        setOrientation(.portrait, request: .portrait)
+    }
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        guard let cover = window?.rootViewController?.presentedViewController,
-              !cover.isBeingDismissed else { return .portrait }
-        return Self.orientationLock
+        Self.orientationLock
     }
 
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
@@ -35,11 +57,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-// UIKit consults the presenting controller during full-screen dismissal.
-// Its supported orientations must stay independent of the player's lock.
-private final class PortraitHost<Content: View>: UIHostingController<Content> {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .portrait }
+private final class FluxHost<Content: View>: UIHostingController<Content> {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { AppDelegate.orientationLock }
 }
 
 @objc(FluxSceneDelegate)
@@ -52,7 +71,7 @@ final class FluxSceneDelegate: NSObject, UIWindowSceneDelegate {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = .dark
-        window.rootViewController = PortraitHost(rootView: HomeView()
+        window.rootViewController = FluxHost(rootView: HomeView()
             .preferredColorScheme(.dark)
             .tint(.fluxAccent)
             .accentColor(.fluxAccent))

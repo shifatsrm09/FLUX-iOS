@@ -322,7 +322,7 @@ func testStorage() async throws {
     try files.createSymbolicLink(at: alias, withDestinationURL: real)
     let storage = MediaStorage(documents: alias)
     try storage.prepare()
-    precondition(files.fileExists(atPath: real.appendingPathComponent("FLUX/Put your media here.txt").path))
+    precondition(files.fileExists(atPath: real.appendingPathComponent("Put your media here.txt").path))
     let pasted = real.appendingPathComponent("ঢাকা #100% [episode].mkv")
     try Data("movie".utf8).write(to: pasted)
     let scan = LibraryFiles()
@@ -369,6 +369,22 @@ func testStorage() async throws {
     precondition(fixture.moved[old] == collision.url && fixture.error == nil)
     let migrated = try Data(contentsOf: storage.url(saved)!)
     precondition(migrated == Data("legacy".utf8) && !files.fileExists(atPath: old.path))
+    precondition(!files.fileExists(atPath: storage.nested.path))
+    let nested = storage.nested.appendingPathComponent("Dexter/Season 2/Episode 12.mkv")
+    try files.createDirectory(at: nested.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try files.copyItem(at: real.appendingPathComponent("Put your media here.txt"),
+                       to: storage.nested.appendingPathComponent("Put your media here.txt"))
+    try Data("nested".utf8).write(to: nested)
+    record.file = "Dexter/Season 2/Episode 12.mkv"
+    record.relativeToDocuments = false
+    let upgrade = MigrationFixture(storage, [record])
+    upgrade.run()
+    upgrade.run()
+    let moved = storage.url(upgrade.records[0])!
+    let bytes = try Data(contentsOf: moved)
+    precondition(bytes == Data("nested".utf8) && moved.lastPathComponent == "Episode 12 (3).mkv")
+    precondition(!files.fileExists(atPath: storage.nested.path))
+    print("PASS: one Files root, nested migration, collision handling and repeat launch")
     print("PASS: legacy UUID migration, preserved stream identity, reference updates and repeat launch")
     print("PASS: Files alias, special characters, deletion with stale listing, 24 organized episodes, collisions")
 }

@@ -21,7 +21,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     private(set) var localURLs = Set<URL>()
     private let files = FileManager.default
     private let storage: MediaStorage
-    private var directory: URL { storage.root }
+    private var directory: URL { storage.documents }
     private let manifest: DownloadManifest
     private var restoringTasks = true
     private var stopCollecting = false
@@ -286,6 +286,12 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         }
     }
 
+    func cancelDownload(_ id: UUID) {
+        // A completion can arrive between the row rendering and the tap.
+        guard records.contains(where: { $0.id == id && $0.file == nil }) else { return }
+        remove(id)
+    }
+
     func remove(_ id: UUID) {
         guard let record = records.first(where: { $0.id == id }) else { return }
         if let url = localURL(record), Playback.shared.currentURL == url {
@@ -497,7 +503,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
                     try files.moveItem(at: temporary, to: target.url)
                     records.append(DownloadRecord(id: id, item: MediaItem(title: target.url.lastPathComponent, url: target.url),
                                                   status: "Complete", received: size, expected: size, file: target.file,
-                                                  relativeToDocuments: false))
+                                                  relativeToDocuments: true))
                     save()
                     refreshItems()
                 } catch {
@@ -635,7 +641,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             guard bytes > 0 else { throw CocoaError(.fileReadCorruptFile) }
             try files.moveItem(at: location, to: target.url)
             records[index].file = target.file
-            records[index].relativeToDocuments = false
+            records[index].relativeToDocuments = true
             records[index].received = bytes
             records[index].expected = records[index].received
             records[index].status = "Complete"
@@ -728,7 +734,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             guard source.deletingLastPathComponent() != target.url.deletingLastPathComponent() else { return }
             try files.moveItem(at: source, to: target.url)
             records[index].file = target.file
-            records[index].relativeToDocuments = false
+            records[index].relativeToDocuments = true
             updateReferences(from: source, to: target.url, title: nil)
             refreshItems()
         } catch {
@@ -751,7 +757,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             }
             guard let source = storage.url(migrated[i]) else { continue }
             var result = source
-            if record.relativeToDocuments == nil && files.fileExists(atPath: source.path) {
+            if record.relativeToDocuments != true && files.fileExists(atPath: source.path) {
                 do {
                     try storage.validate(source)
                     let attributes = try files.attributesOfItem(atPath: source.path)
@@ -759,8 +765,10 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
                     let target = try storage.destination(for: record)
                     try files.moveItem(at: source, to: target.url)
                     migrated[i].file = target.file
-                    migrated[i].relativeToDocuments = false
+                    migrated[i].relativeToDocuments = true
+                    changed = true
                     result = target.url
+                    storage.pruneEmptyParents(of: source, under: record.relativeToDocuments == false ? storage.nested : storage.legacy)
                     updateReferences(from: source, to: result, title: nil)
                 } catch {
                     self.error = "Kept \(record.item.title) in its original location. \(error.localizedDescription)"
@@ -788,6 +796,8 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         }
         // rmdir fails safely if a Files copy arrived in the meantime.
         _ = rmdir(storage.legacy.path)
+        storage.removeOldNote()
+        _ = rmdir(storage.nested.path)
     }
 
     private func refreshItems() {

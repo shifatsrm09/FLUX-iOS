@@ -3,22 +3,38 @@ import Foundation
 struct MediaStorage {
     let documents: URL
     private let files = FileManager.default
-    var root: URL { documents.appendingPathComponent("FLUX", isDirectory: true) }
+    // Files already labels the app's Documents directory "FLUX".
+    var nested: URL { documents.appendingPathComponent("FLUX", isDirectory: true) }
     var legacy: URL { documents.appendingPathComponent("FLUX Downloads", isDirectory: true) }
 
+    private let noteName = "Put your media here.txt"
+    private let noteData = Data("Put your media here. Videos in this folder and its subfolders appear in the FLUX Library.\n".utf8)
+
     func prepare() throws {
-        try ensureDirectory(root)
-        let note = root.appendingPathComponent("Put your media here.txt")
+        let note = documents.appendingPathComponent(noteName)
         if !files.fileExists(atPath: note.path) {
-            try Data("Put your media here. Videos in this folder and its subfolders appear in the FLUX Library.\n".utf8)
-                .write(to: note, options: .withoutOverwriting)
+            try noteData.write(to: note, options: .withoutOverwriting)
+        }
+    }
+
+    func removeOldNote() {
+        let old = nested.appendingPathComponent(noteName)
+        guard (try? validate(nested)) != nil, (try? validate(old)) != nil,
+              (try? Data(contentsOf: old)) == noteData else { return }
+        try? files.removeItem(at: old)
+    }
+
+    func pruneEmptyParents(of source: URL, under base: URL) {
+        var folder = source.deletingLastPathComponent()
+        while folder.path.hasPrefix(base.path + "/"), rmdir(folder.path) == 0 {
+            folder.deleteLastPathComponent()
         }
     }
 
     // Only allow paths within Documents. The old manifest was visible in Files.
     func url(_ record: DownloadRecord) -> URL? {
         guard let path = record.file else { return nil }
-        let base = record.relativeToDocuments == true ? documents : root
+        let base = record.relativeToDocuments == false ? nested : documents
         let names = path.components(separatedBy: "/")
         guard names.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\0") }) else { return nil }
         return names.reduce(base) { $0.appendingPathComponent($1, isDirectory: false) }
@@ -49,8 +65,7 @@ struct MediaStorage {
     }
 
     func destination(for record: DownloadRecord) throws -> (url: URL, file: String) {
-        try ensureDirectory(root)
-        var folder = root
+        var folder = documents
         var parts: [String] = []
         for group in record.folders ?? [] {
             let part = clean(group.title, limit: 120)

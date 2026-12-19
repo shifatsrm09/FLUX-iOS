@@ -204,7 +204,7 @@ struct ManagedFilesList: View {
 
     private func folderCard(_ group: FolderGroup) -> some View {
         Button { open(group) } label: {
-            SearchCard(item: group.card, folder: true, compact: true)
+            PosterCard(item: group.card, flexible: true, useMediaTitle: true)
                 .overlay(alignment: .topLeading) {
                     Image(systemName: "folder.fill").foregroundStyle(.white)
                         .padding(8).background(.black.opacity(0.6), in: Circle()).padding(6)
@@ -226,12 +226,11 @@ struct ManagedFilesList: View {
 
     @ViewBuilder private func fileCard(_ record: DownloadRecord) -> some View {
         if let item = offline.localItem(record.id) {
-            let size = ByteCountFormatter.string(fromByteCount: record.received, countStyle: .file)
             Button {
                 if selecting { toggle(record.id) }
                 else { play?(item) }
             } label: {
-                SearchCard(item: item, folder: false, compact: true, caption: record.cached ? "Viewing cache · \(size)" : size)
+                PosterCard(item: item, flexible: true, useMediaTitle: true)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -249,7 +248,7 @@ struct ManagedFilesList: View {
             }
             .overlay {
                 if libraryTarget == record.id {
-                    RoundedRectangle(cornerRadius: 10).stroke(Color.fluxAccent, lineWidth: 3).allowsHitTesting(false)
+                    Rectangle().stroke(Color.fluxAccent, lineWidth: 3).allowsHitTesting(false)
                 }
             }
         }
@@ -337,7 +336,9 @@ struct ManagedFilesList: View {
                     }
                     .buttonStyle(.plain)
                     if !selecting {
-                        if let reveal {
+                        if record.file == nil {
+                            transferControls(record)
+                        } else if let reveal {
                             Button { reveal(record.id) } label: {
                                 Image(systemName: "doc.text.magnifyingglass")
                                     .frame(width: 44, height: 44)
@@ -346,12 +347,6 @@ struct ManagedFilesList: View {
                             .disabled(offline.localItem(record.id) == nil)
                             .accessibilityLabel("Show in Library")
                             .accessibilityValue(record.item.title)
-                        }
-                        if record.file == nil {
-                            Menu { actions(record) } label: {
-                                Image(systemName: "ellipsis").frame(width: 44, height: 44)
-                            }
-                            .accessibilityLabel("Actions for \(record.item.title)")
                         }
                     }
                 }
@@ -368,6 +363,42 @@ struct ManagedFilesList: View {
         .listStyle(.plain)
     }
 
+    @ViewBuilder private func transferControls(_ record: DownloadRecord) -> some View {
+        if ["Downloading", "Queued", "Pausing", "Paused"].contains(record.status) {
+            let paused = record.status == "Paused"
+            HStack(spacing: 0) {
+                Button {
+                    if paused { offline.resume(record.id) }
+                    else { offline.pause(record.id) }
+                } label: {
+                    Image(systemName: paused ? "play.fill" : "pause.fill")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .disabled(record.status == "Pausing")
+                .accessibilityLabel(paused ? "Resume download" : "Pause download")
+                .accessibilityValue(record.item.title)
+
+                Button {
+                    offline.cancelDownload(record.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Cancel download")
+                .accessibilityValue(record.item.title)
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.plain)
+        } else {
+            Menu { actions(record) } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Actions for \(record.item.title)")
+        }
+    }
+
     private func toggle(_ id: UUID) {
         if !selected.insert(id).inserted { selected.remove(id) }
     }
@@ -375,6 +406,10 @@ struct ManagedFilesList: View {
     private func beginRename(_ record: DownloadRecord) { name = record.item.title; renaming = record }
 
     @ViewBuilder private func actions(_ record: DownloadRecord) -> some View {
+        if completedOnly {
+            let size = ByteCountFormatter.string(fromByteCount: record.received, countStyle: .file)
+            Text(record.cached ? "Viewing cache · \(size)" : size)
+        }
         if let reveal, record.file != nil {
             Button("Show in Library") { reveal(record.id) }
                 .disabled(offline.localItem(record.id) == nil)

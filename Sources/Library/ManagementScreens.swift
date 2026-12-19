@@ -17,9 +17,43 @@ struct DownloadsScreen: View {
                 if phase == .active { offline.reloadLibrary() }
             }
             .navigationTitle("Downloads")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if scenePhase == .active && offline.records.contains(where: { $0.status == "Downloading" }) {
+                        DownloadSpeedLabel(offline: offline)
+                    }
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
             .searchable(text: $query, prompt: "Search downloads")
+    }
+}
+
+private struct DownloadSpeedLabel: View {
+    let offline: OfflineLibrary
+    @State private var speed: Double?
+
+    var body: some View {
+        Text(speed.map { String(format: "%.2f MB/s", $0) } ?? "— MB/s")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Average download speed")
+            .accessibilityValue(speed.map { String(format: "%.2f megabytes per second", $0) } ?? "Measuring")
+            .task {
+                var meter = DownloadSpeedMeter()
+                var active = Set<UUID>()
+                while !Task.isCancelled {
+                    var totals: [UUID: Int64] = [:]
+                    for record in offline.records where record.status == "Downloading" || active.contains(record.id) {
+                        totals[record.id] = offline.transferBytes(record).received
+                        if record.status == "Downloading" { active.insert(record.id) }
+                        else { active.remove(record.id) }
+                    }
+                    speed = meter.sample(totals, at: ProcessInfo.processInfo.systemUptime)
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                }
+            }
     }
 }
 
@@ -188,28 +222,5 @@ struct CatalogCards: View {
                 }
             }
         }
-    }
-}
-
-struct SearchCard: View {
-    let item: MediaItem
-    let folder: Bool
-    var compact = false
-    var caption: String? = nil
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            PosterArtwork(item: item)
-                .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            Group {
-                if compact { MediaTitle(item: item) }
-                else { Text(item.title) }
-            }
-                .font((compact ? Font.caption : .subheadline).weight(.semibold))
-                .lineLimit(compact ? 2 : 3, reservesSpace: true)
-            Text(caption ?? item.detail ?? (folder ? "Folder" : item.url.pathExtension.uppercased()))
-                .font(compact ? .caption2 : .caption).foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

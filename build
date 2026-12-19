@@ -4,4 +4,4 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$ROOT/tools/env.sh"
 cd "$ROOT"
 if [[ -f .tools/vlckit-path ]]; then export FLUX_VLCKIT_PATH="$(cat .tools/vlckit-path)"; fi
-exec xtool dev build --ipa "$@"
+xtool dev build --ipa "$@"

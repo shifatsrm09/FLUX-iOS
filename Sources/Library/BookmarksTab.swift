@@ -23,15 +23,15 @@ struct BookmarksTab: View {
                         ForEach(bookmarks) { item in
                             Group {
                                 if item.kind == .video {
-                                    Button { play(item) } label: { SearchCard(item: item, folder: false, compact: true) }
+                                    Button { play(item) } label: { PosterCard(item: item, flexible: true, useMediaTitle: true) }
                                 } else {
                                     NavigationLink {
                                         CatalogFolder(item: item, play: play, actions: actions, useMediaTitle: true)
-                                    } label: { SearchCard(item: item, folder: true, compact: true) }
+                                    } label: { PosterCard(item: item, flexible: true, useMediaTitle: true) }
                                 }
                             }
                             .buttonStyle(.plain)
-                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10))
+                            .contentShape(.contextMenuPreview, Rectangle())
                             .contextMenu { actions(item) }
                         }
                     }

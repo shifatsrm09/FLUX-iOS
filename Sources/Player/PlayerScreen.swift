@@ -520,6 +520,7 @@ struct PlayerScreen: View {
     }
 
     private var playerScene: UIWindowScene? {
+        if let scene = playback.videoView.window?.windowScene { return scene }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
     }
@@ -531,13 +532,13 @@ struct PlayerScreen: View {
     }
 
     func closePlayer() {
-        applyOrientationMask(.portrait, request: false)
+        AppDelegate.restorePortrait()
         dismiss()
     }
 
     private func updateOrientationPolicy(locked: Bool) {
         guard locked else {
-            applyOrientationMask([.portrait, .landscapeLeft, .landscapeRight], request: false)
+            applyOrientationMask(.allButUpsideDown, request: false)
             return
         }
         // Lock the exact interface side, including when the phone is lying flat.
@@ -552,19 +553,14 @@ struct PlayerScreen: View {
     }
 
     private func applyOrientationMask(_ mask: UIInterfaceOrientationMask, request: Bool) {
-        AppDelegate.orientationLock = mask
-        guard let scene = playerScene else { return }
-        var controller = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController?.presentedViewController
-        while let current = controller {
-            current.setNeedsUpdateOfSupportedInterfaceOrientations()
-            controller = current.presentedViewController
-        }
-        if request { scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) }
+        AppDelegate.setOrientation(mask, in: playback.videoView.window, request: request ? mask : nil)
     }
 
     func requestOrientation(landscape: Bool) {
-        guard !rotationLocked, let scene = playerScene else { return }
-        let mask: UIInterfaceOrientationMask = landscape ? .landscapeRight : .portrait
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        guard !rotationLocked else { return }
+        // Request a direction without pinning the player to it. Both landscape
+        // sides must remain available for subsequent sensor-driven rotation.
+        AppDelegate.setOrientation(.allButUpsideDown, in: playback.videoView.window,
+                                   request: landscape ? .landscapeRight : .portrait)
     }
 }

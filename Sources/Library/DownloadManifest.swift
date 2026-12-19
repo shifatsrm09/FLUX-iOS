@@ -10,7 +10,7 @@ struct DownloadRecord: Codable, Identifiable {
     var resumeData: Data?
     var cached: Bool = false
     var preferredFilename: String?
-    // true = Files path under Documents, false = managed path under FLUX,
+    // true = Documents, false = former nested FLUX directory,
     // nil on a completed file = legacy FLUX Downloads layout.
     var relativeToDocuments: Bool?
     var folders: [DownloadFolder]?

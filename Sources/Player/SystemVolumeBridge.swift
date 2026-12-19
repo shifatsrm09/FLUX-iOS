@@ -13,7 +13,6 @@ struct SystemVolumeBridge: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MPVolumeView {
         let view = MPVolumeView(frame: .zero)
-        view.showsRouteButton = false
         context.coordinator.startObserving()
         return view
     }
