@@ -5,7 +5,7 @@ import VLCKit
 extension PlayerScreen {
     var topBar: some View {
         HStack(spacing: 12) {
-            Button { dismiss() } label: {
+            Button { closePlayer() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 19, weight: .regular))
                     .frame(width: 44, height: 44)

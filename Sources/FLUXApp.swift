@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 extension Color {
     /// FLUX desktop brand accent (#5865F2).
@@ -18,18 +19,48 @@ extension String {
 }
 
 @main
-struct FLUXApp: App {
-    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @Environment(\.scenePhase) private var scenePhase
-    var body: some Scene {
-        WindowGroup {
-            HomeView()
-                .preferredColorScheme(.dark)
-                .tint(.fluxAccent)
-                .accentColor(.fluxAccent)
-                .onChange(of: scenePhase) { phase in
-                    Playback.shared.applicationPhaseChanged(phase)
-                }
-        }
+@MainActor
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    static var orientationLock: UIInterfaceOrientationMask = .portrait
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        guard let cover = window?.rootViewController?.presentedViewController,
+              !cover.isBeingDismissed else { return .portrait }
+        return Self.orientationLock
     }
+
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        OfflineLibrary.shared.handleBackgroundEvents(completion: completionHandler)
+    }
+}
+
+// UIKit consults the presenting controller during full-screen dismissal.
+// Its supported orientations must stay independent of the player's lock.
+private final class PortraitHost<Content: View>: UIHostingController<Content> {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .portrait }
+}
+
+@objc(FluxSceneDelegate)
+@MainActor
+final class FluxSceneDelegate: NSObject, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .dark
+        window.rootViewController = PortraitHost(rootView: HomeView()
+            .preferredColorScheme(.dark)
+            .tint(.fluxAccent)
+            .accentColor(.fluxAccent))
+        self.window = window
+        window.makeKeyAndVisible()
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) { Playback.shared.applicationPhaseChanged(.active) }
+    func sceneWillResignActive(_ scene: UIScene) { Playback.shared.applicationPhaseChanged(.inactive) }
+    func sceneDidEnterBackground(_ scene: UIScene) { Playback.shared.applicationPhaseChanged(.background) }
 }

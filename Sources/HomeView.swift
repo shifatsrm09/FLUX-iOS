@@ -80,6 +80,7 @@ struct HomeView: View {
                 // A stream may have been opened during the optimistic launch window.
                 if (Playback.shared.currentURL ?? stream?.url)?.isFileURL == false {
                     Playback.shared.stop()
+                    AppDelegate.orientationLock = .portrait
                     stream = nil
                     miniPlayerItem = nil
                 }
@@ -92,7 +93,7 @@ struct HomeView: View {
             do { offline.importFiles(try result.get()) }
             catch { self.error = error.localizedDescription }
         }
-        .fullScreenCover(item: $stream) { item in
+        .fullScreenCover(item: $stream, onDismiss: { AppDelegate.orientationLock = .portrait }) { item in
             PlayerScreen(item: item) { episode in
                 // Keep the current cover mounted while VLC switches episodes.
                 miniPlayerItem = episode

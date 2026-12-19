@@ -326,9 +326,6 @@ struct PlayerScreen: View {
         }
         .onDisappear {
             playback.setRemoteEpisodes(previous: false, next: false)
-            if !playback.preservesBackgroundVideo {
-                applyOrientationMask(.portrait, request: true)
-            }
             hideControlsWorkItem?.cancel()
             hudWorkItem?.cancel()
             if !party.active && !playback.preservesBackgroundVideo {
@@ -533,6 +530,11 @@ struct PlayerScreen: View {
         updateOrientationPolicy(locked: value)
     }
 
+    func closePlayer() {
+        applyOrientationMask(.portrait, request: false)
+        dismiss()
+    }
+
     private func updateOrientationPolicy(locked: Bool) {
         guard locked else {
             applyOrientationMask([.portrait, .landscapeLeft, .landscapeRight], request: false)
@@ -552,7 +554,7 @@ struct PlayerScreen: View {
     private func applyOrientationMask(_ mask: UIInterfaceOrientationMask, request: Bool) {
         AppDelegate.orientationLock = mask
         guard let scene = playerScene else { return }
-        var controller = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+        var controller = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController?.presentedViewController
         while let current = controller {
             current.setNeedsUpdateOfSupportedInterfaceOrientations()
             controller = current.presentedViewController
