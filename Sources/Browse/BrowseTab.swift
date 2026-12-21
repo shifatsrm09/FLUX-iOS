@@ -20,6 +20,8 @@ struct BrowseTab: View {
     private static let revealDuration = 0.28
     @State private var searchPull = SearchPull()
     @State private var serverRowVisible = false
+    @State private var homeScroll = 0.0
+    @State private var featuredID: URL?
     @AppStorage("showContinueWatching") private var showRecent = true
     @AppStorage("showTopPicks") private var showPicks = true
     @StateObject private var searchStore = SearchStore()
@@ -31,41 +33,37 @@ struct BrowseTab: View {
     }
 
     var body: some View {
+        let homeMode = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let request = connections.offline || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? nil : SearchRequest(query: query, server: server)
         NavigationStack(path: $browsePath) {
             VStack(spacing: 0) {
                 browseHeader
-
                 searchHeader
-
                 // A List cell lifts all its children together during a context menu.
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    VStack(spacing: 0) {
+                        GeometryReader { geometry in
+                            Color.clear.preference(key: BrowseScrollOffset.self,
+                                value: max(0, -geometry.frame(in: .named("fluxBrowseHome")).minY))
+                        }
+                        .frame(height: 0)
+                        LazyVStack(alignment: .leading, spacing: 12) {
                         if let request {
                             SearchResultsView(request: request, store: searchStore, play: play, actions: actions, openFolder: openBrowseFolder)
                                 .padding(.horizontal, 16)
-                        } else {
-                            homeSections
+                        } else if request == nil {
+                            homeSections.padding(.top, max(0, homeFeatureHeight - headerHeight))
+                        }
                         }
                     }
                     .padding(.bottom, 16)
-                    .background {
-                        BrowsePanObserver(
-                            canReveal: !connections.offline && !searchFocused && !requestSearchFocus,
-                            preview: showSearch || reduceMotion ? nil : searchPull
-                        ) { downward in
-                            if downward {
-                                revealSearch()
-                            } else if showSearch {
-                                hideSearch()
-                            }
-                        }
-                    }
                     // Keep scrolling available but prevent a dismissal tap from
                     // opening a result, a menu, or a server picker underneath.
                     .allowsHitTesting(!searchFocused)
                 }
+                .coordinateSpace(name: "fluxBrowseHome")
+                .onPreferenceChange(BrowseScrollOffset.self) { homeScroll = $0 }
                 .overlay {
                     if let request, searchStore.results(for: request) == nil {
                         LoadingIndicator(label: "Searching " + request.server.rawValue)
@@ -76,6 +74,16 @@ struct BrowseTab: View {
                 .simultaneousGesture(TapGesture().onEnded { dismissSearchKeyboard() })
                 .animation(request == nil ? .easeInOut(duration: 0.2) : nil, value: serverName)
             }
+            .background(alignment: .top) {
+                if homeMode {
+                    homeBackdrop
+                        .frame(height: homeFeatureHeight + headerHeight)
+                        .offset(y: -headerHeight)
+                        .ignoresSafeArea(edges: .top)
+                }
+            }
+            .onAppear { rotateFeaturedPick() }
+            .onChange(of: serverName) { _ in rotateFeaturedPick() }
             .task(id: request) {
                 guard !Task.isCancelled else { return }
                 searchStore.search(request)
@@ -85,6 +93,67 @@ struct BrowseTab: View {
                 CatalogFolder(item: item, play: play, actions: actions, openFolder: openBrowseFolder)
             }
         }
+    }
+
+    private var homeBackdrop: some View {
+        let picks = Catalog.picks(for: server)
+        let featured = picks.first(where: { $0.url == featuredID }) ?? picks.first
+        let height = homeFeatureHeight + headerHeight
+        let progress = min(1, max(0, homeScroll / height))
+        return GeometryReader { proxy in
+            ZStack(alignment: .bottomLeading) {
+                if let featured {
+                    PosterArtwork(item: featured)
+                        .frame(width: proxy.size.width, height: height, alignment: .top)
+                        .clipped()
+                }
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.05), location: 0),
+                    .init(color: .black.opacity(0.12), location: 0.35),
+                    .init(color: Color(white: 0.035).opacity(0.78), location: 0.72),
+                    .init(color: Color(white: 0.035), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+                Color(white: 0.035).opacity(progress)
+                if let featured {
+                    VStack(alignment: .leading, spacing: 7) {
+                        MediaTitle(item: featured)
+                            .font(.title2.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                        Button { play(featured) } label: {
+                            Label("Play", systemImage: "play.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 20)
+                                .frame(height: 42)
+                                .background(.white, in: Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
+                    .opacity(max(0, 1 - progress * 1.6))
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: height, alignment: .top)
+            .clipped()
+        }
+        .frame(height: height)
+    }
+
+    private var headerHeight: CGFloat { 52 }
+
+    private var homeFeatureHeight: CGFloat {
+        let shelfHeight = (showRecent && !continueWatching.isEmpty) ? 220.0 : 18.0
+        let available = UIScreen.main.bounds.height - headerHeight - shelfHeight - 10
+        return max(300, min(UIScreen.main.bounds.height * 0.73, available))
+    }
+
+    private func rotateFeaturedPick() {
+        let picks = Catalog.picks(for: server)
+        let choices = picks.filter { $0.url != featuredID }
+        featuredID = choices.randomElement()?.url ?? picks.first?.url
     }
 
     private var browseHeader: some View {
@@ -240,15 +309,15 @@ struct BrowseTab: View {
                     .textCase(nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 2)
+                    .padding(.top, 4)
+                    .padding(.bottom, 0)
             }
         }
         let picks = showPicks ? Catalog.picks(for: server) : []
         if !picks.isEmpty {
             let visiblePicks = showAllTopPicks ? picks : Array(picks.prefix(6))
             Section {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
                     LazyVGrid(columns: PosterGrid.columns, spacing: 14) {
                         ForEach(visiblePicks) { item in
                             Button {
@@ -290,8 +359,8 @@ struct BrowseTab: View {
                     .textCase(nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 2)
+                    .padding(.top, 4)
+                    .padding(.bottom, 0)
             }
         }
         if !MediaPackage.catalogs.isEmpty {
@@ -338,6 +407,11 @@ extension View {
                     .background(Color(white: 0.08))
             }
     }
+}
+
+private struct BrowseScrollOffset: PreferenceKey {
+    static var defaultValue = 0.0
+    static func reduce(value: inout Double, nextValue: () -> Double) { value = nextValue() }
 }
 
 enum PosterGrid {
