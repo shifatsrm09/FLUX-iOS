@@ -26,7 +26,7 @@ final class HomeMediaCache {
 
     func history(_ data: Data, revision: Int, local: Set<URL>) -> [MediaItem] {
         if recent != data {
-            decoded = decode(data)
+            decoded = decode(data).map { $0.currentLibraryLocation }
             recent = data
             self.revision = nil
         }
@@ -39,5 +39,21 @@ final class HomeMediaCache {
 
     private func decode(_ data: Data) -> [MediaItem] {
         (try? JSONDecoder().decode([MediaItem].self, from: data)) ?? []
+    }
+}
+
+extension MediaItem {
+    // iOS can relocate the app container between launches.
+    var currentLibraryLocation: MediaItem {
+        guard url.isFileURL, let marker = url.path.range(of: "/Documents/"),
+              url.path.hasPrefix("/var/mobile/Containers/Data/Application/") ||
+              url.path.hasPrefix("/private/var/mobile/Containers/Data/Application/") else { return self }
+        let path = String(url.path[marker.upperBound...])
+        let current = URL.documentsDirectory.appendingPathComponent(path)
+        guard current != url else { return self }
+        return MediaItem(title: title, url: current, kind: kind, poster: poster,
+                         posterTitle: posterTitle, detail: detail, episodes: episodes,
+                         artworkSource: artworkSource, artworkParents: artworkParents,
+                         artworkChildren: artworkChildren)
     }
 }

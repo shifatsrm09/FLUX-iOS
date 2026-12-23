@@ -42,6 +42,8 @@ struct PlayerScreen: View {
     @State private var showVolumeHUD = false
     @State private var centerHUDText: String?
     @State private var seekSeconds = 0
+    @State private var seekWorkItem: DispatchWorkItem?
+    @State private var sideWorkItem: DispatchWorkItem?
     @State private var hudWorkItem: DispatchWorkItem?
     @State var hideControlsWorkItem: DispatchWorkItem?
     @AppStorage("autoplayNext") private var autoplayNext = true
@@ -128,11 +130,6 @@ struct PlayerScreen: View {
                     .background(Color(white: 0.1).opacity(0.82), in: Capsule())
                     .allowsHitTesting(false)
                     .transition(.opacity)
-                    .task(id: seekSeconds) {
-                        do { try await Task.sleep(for: .milliseconds(850)) }
-                        catch { return }
-                        withAnimation(.easeOut(duration: 0.16)) { seekSeconds = 0 }
-                    }
             } else if playback.loading {
                 LoadingIndicator(label: "Loading video")
             } else if let hud = centerHUDText {
@@ -328,6 +325,12 @@ struct PlayerScreen: View {
             playback.setRemoteEpisodes(previous: false, next: false)
             hideControlsWorkItem?.cancel()
             hudWorkItem?.cancel()
+            sideWorkItem?.cancel()
+            seekWorkItem?.cancel()
+            seekSeconds = 0
+            centerHUDText = nil
+            showVolumeHUD = false
+            showBrightnessHUD = false
             if !party.active && !playback.preservesBackgroundVideo {
                 playback.stop()
                 party.snapshot = nil
@@ -429,9 +432,16 @@ struct PlayerScreen: View {
     private func handleDoubleTapSeek(_ seconds: Int) {
         guard !controlsLocked, playback.seekable, !playback.failed else { return }
         playback.jump(Double(seconds))
+        hudWorkItem?.cancel()
         centerHUDText = nil
         let total = seekSeconds.signum() == seconds.signum() ? seekSeconds + seconds : seconds
         withAnimation(.easeOut(duration: 0.12)) { seekSeconds = total }
+        seekWorkItem?.cancel()
+        let item = DispatchWorkItem {
+            withAnimation(.easeOut(duration: 0.16)) { seekSeconds = 0 }
+        }
+        seekWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(850), execute: item)
     }
 
     private func handleTwoFingerTap() {
@@ -447,15 +457,14 @@ struct PlayerScreen: View {
         } else {
             showVolumeHUD = true
         }
-        hudWorkItem?.cancel()
+        sideWorkItem?.cancel()
         let item = DispatchWorkItem {
             withAnimation(.easeOut(duration: 0.2)) {
                 showBrightnessHUD = false
                 showVolumeHUD = false
-                centerHUDText = nil
             }
         }
-        hudWorkItem = item
+        sideWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: item)
     }
 

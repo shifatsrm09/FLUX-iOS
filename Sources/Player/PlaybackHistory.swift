@@ -40,8 +40,8 @@ struct PlaybackHistory {
         if duration > 0 { write(duration, to: "playbackDurations") }
         guard complete, let data = defaults.data(forKey: "recentMedia"),
               var recent = try? JSONDecoder().decode([MediaItem].self, from: data),
-              recent.contains(where: { matches($0.url) }) else { return }
-        recent.removeAll { matches($0.url) }
+              recent.contains(where: { matches($0.currentLibraryLocation.url) }) else { return }
+        recent.removeAll { matches($0.currentLibraryLocation.url) }
         if let encoded = try? JSONEncoder().encode(recent) {
             defaults.set(encoded, forKey: "recentMedia")
         }

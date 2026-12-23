@@ -44,8 +44,19 @@ extension HomeView {
     func recordPlayback(_ item: MediaItem) {
         guard saveHistory, item.kind == .video else { return }
         let history = offline.history(for: item.url)
-        let updated = [item] + continueWatching.filter { !history.matches($0.url) }
-        recentData = encode(Array(updated.prefix(30)))
+        // Merge into the latest persisted history, including temporarily hidden downloads.
+        let stored = UserDefaults.standard.data(forKey: "recentMedia") ?? Data()
+        let previous: [MediaItem]
+        if stored.isEmpty {
+            previous = []
+        } else {
+            guard let items = try? JSONDecoder().decode([MediaItem].self, from: stored) else { return }
+            previous = items
+        }
+        let updated = [item] + previous.filter { !history.matches($0.currentLibraryLocation.url) }
+        if let data = try? JSONEncoder().encode(Array(updated.prefix(30))) {
+            UserDefaults.standard.set(data, forKey: "recentMedia")
+        }
     }
 
     func play(_ item: MediaItem) {

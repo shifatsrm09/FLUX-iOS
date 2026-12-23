@@ -401,7 +401,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
             guard let data = UserDefaults.standard.data(forKey: key),
                   let media = try? JSONDecoder().decode([MediaItem].self, from: data) else { continue }
             let updated = media.compactMap { item -> MediaItem? in
-                guard item.url == oldURL else { return item }
+                guard item.currentLibraryLocation.url == oldURL || item.url == oldURL else { return item }
                 guard let newURL else { return nil }
                 return MediaItem(title: title ?? item.title, url: newURL, kind: item.kind, poster: item.poster, posterTitle: item.posterTitle, detail: item.detail, episodes: item.episodes, artworkSource: item.artworkSource, artworkParents: item.artworkParents)
             }
