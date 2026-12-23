@@ -18,6 +18,8 @@ struct BrowseTab: View {
     @AppStorage("activeServer") private var serverName = MediaServer.dhaka.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let revealDuration = 0.28
+    @State private var viewportFrame = CGRect.zero
+    @State private var bannerProgress: CGFloat = 0
     @State private var searchPull = SearchPull()
     @State private var serverRowVisible = false
     @AppStorage("showContinueWatching") private var showRecent = true
@@ -34,36 +36,41 @@ struct BrowseTab: View {
         let request = connections.offline || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? nil : SearchRequest(query: query, server: server)
         NavigationStack(path: $browsePath) {
+            let feature = showPicks && !showSearch && request == nil ? HomeFeature.movie(for: server) : nil
+            let upcoming = feature == nil ? nil : HomeFeature.movie(for: server, nextLaunch: true)
+            // Reserve the same first shelf whether history exists or not.
+            let height = max(180, viewportFrame.height - 52 - 244)
+            let progress = bannerProgress
             VStack(spacing: 0) {
                 browseHeader
-
+                    .shadow(color: .black.opacity(feature == nil ? 0 : 0.9), radius: 3, y: 1)
                 searchHeader
-
-                // A List cell lifts all its children together during a context menu.
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        if let request {
-                            SearchResultsView(request: request, store: searchStore, play: play, actions: actions, openFolder: openBrowseFolder)
-                                .padding(.horizontal, 16)
-                        } else {
-                            homeSections
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        if let feature {
+                            HomeFeature(movie: feature, upcoming: upcoming, play: play, openFolder: openBrowseFolder)
+                                .id(feature.id)
+                                .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
+                                .opacity(max(0, 1 - progress / 0.64))
+                                .allowsHitTesting(progress < 0.64)
                         }
-                    }
-                    .padding(.bottom, 16)
-                    .background {
-                        BrowsePanObserver(
-                            canReveal: !connections.offline && !searchFocused && !requestSearchFocus,
-                            preview: showSearch || reduceMotion ? nil : searchPull
-                        ) { downward in
-                            if downward {
-                                revealSearch()
-                            } else if showSearch {
-                                hideSearch()
+                        LazyVStack(alignment: .leading, spacing: 6) {
+                            if let request {
+                                SearchResultsView(request: request, store: searchStore, play: play, actions: actions, openFolder: openBrowseFolder)
+                                    .padding(.horizontal, 16)
+                            } else {
+                                homeSections
                             }
                         }
                     }
-                    // Keep scrolling available but prevent a dismissal tap from
-                    // opening a result, a menu, or a server picker underneath.
+                    // Track the entire scroll content even after the title fades out.
+                    .onGeometryChange(for: CGFloat.self) { geometry in
+                        let y = geometry.frame(in: .named("browseViewport")).minY
+                        return min(1, max(0, -y / height))
+                    } action: { value in
+                        bannerProgress = value
+                    }
+                    .padding(.bottom, 16)
                     .allowsHitTesting(!searchFocused)
                 }
                 .overlay {
@@ -71,10 +78,24 @@ struct BrowseTab: View {
                         LoadingIndicator(label: "Searching " + request.server.rawValue)
                     }
                 }
+                .coordinateSpace(name: "browseViewport")
                 .scrollDismissesKeyboard(.never)
                 .contentShape(Rectangle())
                 .simultaneousGesture(TapGesture().onEnded { dismissSearchKeyboard() })
-                .animation(request == nil ? .easeInOut(duration: 0.2) : nil, value: serverName)
+            }
+            .onGeometryChange(for: CGRect.self) { geometry in
+                geometry.frame(in: .global)
+            } action: { frame in
+                viewportFrame = frame
+            }
+            .background(alignment: .top) {
+                if let feature {
+                    let top = max(0, viewportFrame.minY)
+                    HomeBackdrop(movie: feature, progress: progress, upcoming: upcoming)
+                        .frame(width: viewportFrame.width, height: top + 52 + height + 125)
+                        .offset(y: -top)
+                        .allowsHitTesting(false)
+                }
             }
             .task(id: request) {
                 guard !Task.isCancelled else { return }
@@ -231,7 +252,6 @@ struct BrowseTab: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
                 }
             } header: {
                 Text("Continue Watching")
@@ -240,8 +260,7 @@ struct BrowseTab: View {
                     .textCase(nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 2)
+                    .padding(.top, 4)
             }
         }
         let picks = showPicks ? Catalog.picks(for: server) : []
@@ -284,14 +303,13 @@ struct BrowseTab: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 6)
             } header: {
-                Text("Top Picks")
+                Text("Popular on FLUX")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(.white)
                     .textCase(nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 2)
+                    .padding(.top, 4)
             }
         }
         if !MediaPackage.catalogs.isEmpty {

@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$ROOT/tools/env.sh"
 cd "$ROOT"
-if [[ -f .tools/vlckit-path ]]; then export FLUX_VLCKIT_PATH="$(cat .tools/vlckit-path)"; fi
+"$ROOT/build"
 UDID="${1:-}"
-DEVICE_ARGS=(--usb)
-[[ -n "$UDID" ]] && DEVICE_ARGS+=(--udid "$UDID")
 
 # Retry only transient authentication failures before installation.
 log="$(mktemp "$ROOT/.tools/dinstall.XXXXXXXX")"
 trap 'rm -f "$log"' EXIT
 for attempt in 1 2 3 4; do
-    if xtool dev run "${DEVICE_ARGS[@]}" 2>&1 | tee "$log"; then
+    if "$ROOT/install" "$ROOT/xtool/FLUX.ipa" "$UDID" 2>&1 | tee "$log"; then
         exit 0
     else
         status=$?

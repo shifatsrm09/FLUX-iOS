@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$ROOT/tools/env.sh"
+FLUX_BUILD_ONLY=1 source "$ROOT/tools/env.sh"
 cd "$ROOT"
 if [[ -f .tools/vlckit-path ]]; then export FLUX_VLCKIT_PATH="$(cat .tools/vlckit-path)"; fi
 xtool dev build --ipa "$@"

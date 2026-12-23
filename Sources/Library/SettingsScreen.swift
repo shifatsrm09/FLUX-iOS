@@ -177,7 +177,7 @@ private struct BrowseSettings: View {
         Form {
             Section("Home screen") {
                 Toggle("Continue Watching", isOn: $recent)
-                Toggle("Top Picks", isOn: $picks)
+                Toggle("Popular on FLUX", isOn: $picks)
             }
             Section {
                 Toggle("Find missing posters online", isOn: $lookup)
