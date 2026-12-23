@@ -16,6 +16,10 @@ struct HomeView: View {
     @AppStorage("recentMedia") var recentData = Data()
     @AppStorage("lastStreamAddress") var lastAddress = ""
     @State private var importing = false
+    @State private var choosingFolder = false
+    @State private var pendingImport: [URL] = []
+    @State private var folderSelected = false
+    @State private var chooseImportAction = false
     @State var stream: MediaItem?
     @State private var openingLink = false
     @State var address = ""
@@ -24,6 +28,7 @@ struct HomeView: View {
     @State private var requestSearchFocus = false
     @FocusState private var searchFocused: Bool
     @State private var selectedTab = 0
+    @State private var tabRoots = [UUID(), UUID(), UUID(), UUID()]
     @State private var browsePath = NavigationPath()
     @State private var showAllTopPicks = false
     @AppStorage("saveWatchHistory") var saveHistory = true
@@ -33,11 +38,13 @@ struct HomeView: View {
         TabView(selection: Binding(
             get: { selectedTab },
             set: { newTab in
-                if searchFocused { dismissSearchKeyboard(); return }
                 dismissSearchKeyboard()
                 if newTab == 0 {
                     resetBrowseToInitialState()
                 }
+                if newTab == 3 { settingsPath.removeAll() }
+                // Reset only user-selected roots. Programmatic Settings links keep their path.
+                tabRoots[newTab] = UUID()
                 selectedTab = newTab
             }
         )) {
@@ -48,21 +55,25 @@ struct HomeView: View {
                 dismissSearchKeyboard: dismissSearchKeyboard, continueWatching: continueWatching,
                 play: play, actions: actions, partyConnected: party.active || party.connecting
             )
+                .id(tabRoots[0])
                 .tabItem { Label("Browse", systemImage: "rectangle.grid.2x2") }
                 .tag(0)
 
             BookmarksTab(bookmarks: bookmarks, play: play, actions: actions)
+                .id(tabRoots[1])
                 .tabItem { Label("Bookmarks", systemImage: "bookmark") }
                 .tag(1)
 
-            LibraryTab(offline: offline, selectedTab: selectedTab, importing: $importing, presentLink: {
+            LibraryTab(offline: offline, selectedTab: selectedTab, importing: $importing, choosingFolder: $choosingFolder, presentLink: {
                 address = lastAddress
                 openingLink = true
             }, play: play)
+                .id(tabRoots[2])
                 .tabItem { Label("Library", systemImage: "film.stack") }
                 .tag(2)
 
             NavigationStack(path: $settingsPath) { SettingsScreen(offline: offline, play: play) }
+                .id(tabRoots[3])
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(3)
         }
@@ -90,7 +101,18 @@ struct HomeView: View {
             if requested && !showWarning { connections.warning = false }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.movie, .video, .data], allowsMultipleSelection: true) { result in
-            do { offline.importFiles(try result.get()) }
+            do {
+                pendingImport = try result.get()
+                folderSelected = false
+                chooseImportAction = !pendingImport.isEmpty
+            } catch { self.error = error.localizedDescription }
+        }
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+            do {
+                pendingImport = [try result.get()]
+                folderSelected = true
+                chooseImportAction = true
+            }
             catch { self.error = error.localizedDescription }
         }
         .fullScreenCover(item: $stream, onDismiss: {
@@ -146,6 +168,17 @@ struct HomeView: View {
         } message: {
             Text(error ?? offline.error ?? "")
         }
+        .disabled(chooseImportAction)
+        .accessibilityHidden(chooseImportAction)
+        .overlay {
+            if chooseImportAction {
+                ImportPrompt { move in
+                    chooseImportAction = false
+                    if let move { finishImport(move: move) }
+                    else { pendingImport = [] }
+                }
+            }
+        }
         .overlay {
             if showWarning && connections.warning {
                 OfflineNotice(connections: connections) {
@@ -155,6 +188,15 @@ struct HomeView: View {
                     settingsPath = [.servers]
                 }
             }
+        }
+    }
+
+    private func finishImport(move: Bool) {
+        defer { pendingImport = [] }
+        if folderSelected, let folder = pendingImport.first {
+            offline.importFolder(folder, move: move)
+        } else {
+            offline.importFiles(pendingImport, move: move)
         }
     }
 

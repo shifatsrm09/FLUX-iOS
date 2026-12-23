@@ -156,6 +156,14 @@ struct ManagedFilesList: View {
         .alert("Delete \(deletion.count) \(deletion.count == 1 ? "item" : "items")?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) {
                 offline.remove(Set(deletion))
+                while let folder = path.last, !offline.records.contains(where: { record in
+                    (!completedOnly || offline.localItem(record.id) != nil) &&
+                    record.folders?.contains(where: { $0.id == folder.id }) == true
+                }) {
+                    path.removeLast()
+                    selecting = false
+                    selected.removeAll()
+                }
                 selected.formIntersection(offline.records.map(\.id))
                 deletion = []
             }

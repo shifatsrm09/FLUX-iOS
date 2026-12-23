@@ -13,6 +13,8 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
     @Published private(set) var collecting = false
 
     private(set) var collectingFolder: DownloadFolder?
+    @Published private(set) var importingFolder: String?
+    private var folderImport: Task<Void, Never>?
     private let worker = LibraryFiles()
     private var scanning = false
     private var scanAgain = false
@@ -310,6 +312,7 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
                 } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
                     // Already removed through Files.
                 }
+                storage.pruneEmptyParents(of: url, under: directory)
             }
             probes.removeValue(forKey: id)?.cancel()
             if let plan = record.ranges {
@@ -485,13 +488,45 @@ final class OfflineLibrary: NSObject, ObservableObject, @preconcurrency URLSessi
         for id in records.filter(\.cached).map(\.id) { remove(id) }
     }
 
-    func importFiles(_ urls: [URL]) {
+    func cancelFolderImport() { folderImport?.cancel() }
+
+    func importFolder(_ source: URL, move: Bool = false) {
+        guard canModifyLibrary, folderImport == nil else { return }
+        importingFolder = source.lastPathComponent
+        folderImport = Task {
+            defer {
+                importingFolder = nil
+                folderImport = nil
+            }
+            do {
+                // Keep long copies off the actor that handles normal Library scans.
+                try await LibraryFiles().importFolder(source, into: directory, move: move)
+                await worker.invalidateListings()
+                reloadLibrary()
+            } catch is CancellationError {
+                return
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    func importFiles(_ urls: [URL], move: Bool = false) {
         guard canModifyLibrary else { return }
         Task {
             for url in urls where Catalog.videoExtensions.contains(url.pathExtension.lowercased()) {
                 let id = UUID()
                 if url.standardizedFileURL.path.hasPrefix(storage.documents.standardizedFileURL.path + "/") {
                     reloadLibrary()
+                    continue
+                }
+                if move {
+                    do {
+                        let item = MediaItem(title: url.lastPathComponent, url: url)
+                        let target = try storage.destination(for: DownloadRecord(id: id, item: item))
+                        try await worker.moveFile(url, to: target.url, documents: directory)
+                        reloadLibrary()
+                    } catch { self.error = error.localizedDescription }
                     continue
                 }
                 let temporary = directory.appendingPathComponent("." + id.uuidString + ".partial")

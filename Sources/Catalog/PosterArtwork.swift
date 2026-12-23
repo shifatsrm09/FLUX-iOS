@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import ImageIO
+import CryptoKit
 
 struct PosterInfo {
     let name: String
@@ -13,9 +14,21 @@ struct PosterInfo {
     }
 
     init(_ item: MediaItem) {
-        let source = item.title
-        let raw = (source.removingPercentEncoding ?? source).withoutMediaExtension
+        let local = (item.artworkSource ?? item.url).isFileURL
+        let source = local && item.kind == .video ? item.url.lastPathComponent : item.title
+        var raw = (source.removingPercentEncoding ?? source).withoutMediaExtension
             .replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression)
+        if local {
+            raw = raw
+                .replacingOccurrences(of: #"(?i)^\s*(?:\[[^\]]+\]\s*|(?:www\s+)?[\w-]+\s+(?:com|net|org|to|in|cc|xyz|me|io)\s*[-–|:]\s*)+"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"(?i)\s*[-–|]+\s*"#, with: " ", options: .regularExpression)
+                .replacingOccurrences(of: #"(?i)\s+(?:\d{3,4}x\d{3,4}|(?:480|576|720|1080|1440|2160|4320)[pi]|4K|HDR10|BDRip|BRRip|DVDRip|HDTV|WEB\s*(?:DL|Rip)|H\s*26[45]|AAC|DTS|10bit|REMUX)\b.*$"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .replacingOccurrences(of: #"^\s*\[[^\]]+\]\s*"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\s+\(\d{1,2}\)$"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"(?i)\bs(\d{1,2})\s*[-:]?\s*(?:episode|ep|e)\s*[:_-]?\s*(\d{1,3})\b"#, with: "S$1E$2", options: .regularExpression)
+                .replacingOccurrences(of: #"(?i)\s+(?:complete|remastered|extended|multi audio|2160p|uhd)\b.*$"#, with: "", options: .regularExpression)
+        }
         func match(_ pattern: String) -> String? {
             raw.range(of: pattern, options: .regularExpression).map { String(raw[$0]) }
         }
@@ -45,7 +58,7 @@ struct PosterArtwork: View {
     @State private var needsFallback = false
     @State private var retry = 0
     private static let posterAvailable = Notification.Name("FLUX.posterAvailable")
-    private static let images = PosterCache<UIImage>(limit: 32)
+    nonisolated private static let images = PosterCache<UIImage>(limit: 32)
     @AppStorage("posterLookup") private var lookup = true
 
     var body: some View {
@@ -82,15 +95,153 @@ struct PosterArtwork: View {
     }
 
     static func resolve(_ item: MediaItem, lookup: Bool) async -> PosterResolver.Match<UIImage>? {
-        await PosterResolver.resolve(item, lookup: lookup) { url in
+        if (item.artworkSource ?? item.url).isFileURL, let cover = await localCover(item) {
+            return PosterResolver.Match(image: cover, direct: true)
+        }
+        var candidate = item
+        if lookup, item.url.isFileURL, item.poster == nil {
+            let info = PosterInfo(item)
+            if let poster = packagePosters[PosterInfo.key(info.name)]?.first(where: {
+                $0.series == info.series && (info.year == nil || $0.year == info.year)
+            }) {
+                candidate.poster = poster.url
+            } else if !info.series {
+                candidate.poster = bundledPosters[PosterInfo.key(info.name)]?.first {
+                    info.year == nil || $0.year == info.year
+                }?.url
+            }
+        }
+        if lookup, (item.artworkSource ?? item.url).isFileURL {
+            if let image = await importedPoster(candidate) {
+                return PosterResolver.Match(image: image, direct: true)
+            }
+            // A standalone movie should never borrow an unrelated folder's artwork.
+            if item.kind == .video, !PosterInfo(item).series, item.posterParents.isEmpty { return nil }
+        }
+        return await PosterResolver.resolve(candidate, lookup: lookup) { url in
             await Self.images.resolve(url.absoluteString) { await Self.thumbnail(url) }
         }
     }
 
+    nonisolated private static func importedPoster(_ item: MediaItem) async -> UIImage? {
+        let info = PosterInfo(item)
+        let key = PosterInfo.key(info.name)
+        guard !key.isEmpty, !Task.isCancelled else { return nil }
+        let identity = "import:\(info.series):\(key):\(info.year ?? "")"
+        return await images.resolve(identity) {
+            let directory = URL.cachesDirectory.appendingPathComponent("LibraryPosters", isDirectory: true)
+            let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+            let file = directory.appendingPathComponent(digest + ".jpg")
+            if let data = try? Data(contentsOf: file), let image = thumbnail(data) { return image }
+            func save(_ image: UIImage, from url: URL) async -> UIImage {
+                if let data = image.jpegData(compressionQuality: 0.9) {
+                    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    try? data.write(to: file, options: .atomic)
+                }
+                await PosterIndex.shared.remember(url, for: item)
+                return image
+            }
+            func fetch(_ url: URL) async -> UIImage? {
+                await images.resolve(url.absoluteString) { await thumbnail(url) }
+            }
+            if let url = await Catalog.lookupPoster(info), let image = await fetch(url) {
+                return await save(image, from: url)
+            }
+            if let url = await alternatePoster(info), let image = await fetch(url) {
+                return await save(image, from: url)
+            }
+            if let url = item.poster, let image = await fetch(url) {
+                return await save(image, from: url)
+            }
+            return nil
+        }
+    }
+
+    // A separate image host also covers a missing or broken Cinemeta poster.
+    nonisolated private static func alternatePoster(_ info: PosterInfo) async -> URL? {
+        let title = info.name.lowercased().folding(options: .diacriticInsensitive, locale: .current)
+        guard let first = title.first, first.isASCII, first.isLetter || first.isNumber,
+              let query = title.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let url = URL(string: "https://v3.sg.media-imdb.com/suggestion/\(first)/\(query).json"),
+              let data = try? await Catalog.request(URLRequest(url: url, timeoutInterval: 8)),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = object["d"] as? [[String: Any]] else { return nil }
+        let key = PosterInfo.key(title)
+        for result in results {
+            guard let name = result["l"] as? String,
+                  PosterInfo.key(name.folding(options: .diacriticInsensitive, locale: .current)) == key,
+                  let type = result["qid"] as? String,
+                  ["movie", "tvMovie", "tvSeries", "tvMiniSeries", "short"].contains(type),
+                  let image = result["i"] as? [String: Any],
+                  let address = image["imageUrl"] as? String else { continue }
+            if let year = info.year, let release = result["y"] as? Int, String(release) != year { continue }
+            let sized = address.replacingOccurrences(of: "._V1_.jpg", with: "._V1_QL85_UX500_.jpg")
+            if let poster = MediaItem.webURL(sized), poster.host == "m.media-amazon.com" { return poster }
+        }
+        return nil
+    }
+
+    private static let packagePosters: [String: [(series: Bool, year: String?, url: URL)]] = {
+        var result: [String: [(series: Bool, year: String?, url: URL)]] = [:]
+        for package in MediaPackage.catalogs {
+            for entry in package.phases.flatMap(\.allEntries) {
+                let year = entry.date.range(of: #"(?:19|20)\d{2}"#, options: .regularExpression)
+                    .map { String(entry.date[$0]) }
+                result[PosterInfo.key(entry.title), default: []].append((entry.series == true, year, entry.poster))
+            }
+        }
+        return result
+    }()
+
+    private static let bundledPosters: [String: [(year: String?, url: URL)]] = {
+        var result: [String: [(year: String?, url: URL)]] = [:]
+        for movie in Catalog.picks(for: .dhaka) {
+            guard let url = movie.poster else { continue }
+            let info = PosterInfo(movie)
+            result[PosterInfo.key(info.name), default: []].append((info.year, url))
+        }
+        return result
+    }()
+
+    nonisolated private static func localCover(_ item: MediaItem) async -> UIImage? {
+        let root = URL.documentsDirectory.resolvingSymlinksInPath().path + "/"
+        let folder = item.kind == .directory ? item.url : item.url.deletingLastPathComponent()
+        var stems = item.kind == .video ? [item.url.deletingPathExtension()] : []
+        var visited = Set<URL>()
+        for directory in [folder] + item.posterParents.map(\.url) where directory.isFileURL {
+            guard visited.insert(directory).inserted else { continue }
+            guard directory.resolvingSymlinksInPath().path.hasPrefix(root) else { continue }
+            for name in ["poster", "cover", "folder"] {
+                stems.append(directory.appendingPathComponent(name))
+            }
+        }
+        for stem in stems {
+            for ext in ["jpg", "jpeg", "png", "webp"] {
+                let url = stem.appendingPathExtension(ext)
+                guard FileManager.default.fileExists(atPath: url.path),
+                      url.resolvingSymlinksInPath().path.hasPrefix(root) else { continue }
+                if let image = await images.resolve(url.absoluteString, lookup: { await thumbnail(url) }) {
+                    return image
+                }
+            }
+        }
+        return nil
+    }
+
     // Decode once off the main actor and keep card-sized pixels in the shared cache.
     nonisolated private static func thumbnail(_ url: URL) async -> UIImage? {
-        guard let data = try? await Catalog.request(URLRequest(url: url, timeoutInterval: 15)),
-              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let bytes: Data?
+        if url.isFileURL {
+            bytes = try? Data(contentsOf: url, options: .mappedIfSafe)
+        } else {
+            bytes = try? await Catalog.request(URLRequest(url: url, timeoutInterval: 15))
+        }
+        guard let data = bytes else { return nil }
+        return thumbnail(data)
+    }
+
+    nonisolated private static func thumbnail(_ data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
