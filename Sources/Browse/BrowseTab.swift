@@ -298,6 +298,7 @@ struct BrowseTab: View {
                             .background(Color.fluxAccent.opacity(0.14), in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .center)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -309,7 +310,7 @@ struct BrowseTab: View {
                     .textCase(nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
-                    .padding(.top, 4)
+                    .padding(.top, showRecent && !continueWatching.isEmpty ? 8 : 4)
             }
         }
         if !MediaPackage.catalogs.isEmpty {

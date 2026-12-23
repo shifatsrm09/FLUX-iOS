@@ -247,7 +247,8 @@ struct PlayerScreen: View {
                 episodeSidebar
             }
             if showOptions {
-                PlaybackOptionsSidebar(playback: playback, speed: $speed, inParty: party.active) {
+                PlaybackOptionsSidebar(playback: playback, speed: $speed,
+                                       lockRotationOnly: $lockRotationOnly, inParty: party.active) {
                     showOptions = false
                     scheduleControlsAutoHide()
                 }

@@ -117,6 +117,62 @@ struct MediaPackage: Decodable {
     }
 }
 
+// Package folders are local catalog nodes, never poster or server URLs.
+extension MediaPackage {
+    var root: MediaItem {
+        MediaItem(title: title, url: URL(string: "flux-package://catalog")!.appendingPathComponent(title),
+                  kind: .directory, poster: poster)
+    }
+
+    static func folder(_ title: String, poster: URL, parent: MediaItem, key: String? = nil) -> MediaItem {
+        MediaItem(title: title, url: parent.url.appendingPathComponent(key ?? title),
+                  kind: .directory, poster: poster)
+    }
+
+    static func entryFolder(_ entry: Entry, parent: MediaItem) -> MediaItem {
+        folder(entry.label, poster: entry.poster, parent: parent, key: "entry-\(entry.id)")
+    }
+
+    static let listings: [URL: () -> [MediaItem]] = {
+        var index: [URL: () -> [MediaItem]] = [:]
+        func register(_ phases: [Phase], under parent: MediaItem) {
+            var folders: [MediaItem] = []
+            for phase in phases {
+                let node = folder(phase.title, poster: phase.poster, parent: parent)
+                folders.append(node)
+                if let sections = phase.sections {
+                    register(sections, under: node)
+                    continue
+                }
+                var titles: [MediaItem] = []
+                for entry in phase.entries where entry.available {
+                    if let video = entry.singleVideo {
+                        titles.append(video)
+                        continue
+                    }
+                    let series = entryFolder(entry, parent: node)
+                    titles.append(series)
+                    let seasons = Set(entry.episodes?.map(\.season) ?? []).sorted()
+                    if seasons.count > 1 {
+                        let children = seasons.map { number -> MediaItem in
+                            let season = folder("Season \(number)", poster: entry.poster, parent: series)
+                            index[season.url] = { entry.videos.filter { $0.detail == season.title } }
+                            return season
+                        }
+                        index[series.url] = { children }
+                    } else {
+                        index[series.url] = { entry.videos }
+                    }
+                }
+                index[node.url] = { [titles] in titles }
+            }
+            index[parent.url] = { [folders] in folders }
+        }
+        for package in catalogs { register(package.phases, under: package.root) }
+        return index
+    }()
+}
+
 struct PackageSection: View {
     let play: (MediaItem) -> Void
     let actions: (MediaItem) -> AnyView
@@ -127,7 +183,7 @@ struct PackageSection: View {
             LazyVGrid(columns: PosterGrid.columns) {
                 ForEach(MediaPackage.catalogs, id: \.title) { package in
                     NavigationLink {
-                        packageContents(package)
+                        groups(package.root, package.phases)
                     } label: {
                         VStack(spacing: 7) {
                             Color.clear
@@ -148,6 +204,7 @@ struct PackageSection: View {
                                 .frame(maxWidth: .infinity)
                         }
                     }
+                    .posterMenu(item: package.root, actions: actions)
                 }
             }
         }
@@ -156,41 +213,23 @@ struct PackageSection: View {
         .padding(.top, 8)
     }
 
-    @ViewBuilder private func packageContents(_ package: MediaPackage) -> some View {
-        if package.phases.allSatisfy({ $0.sections != nil }) {
-            grid(package.title) {
-                ForEach(package.phases, id: \.title) { branch in
-                    NavigationLink {
-                        groups(branch.title, branch.sections ?? [])
-                    } label: { folder(branch.title, poster: branch.poster) }
-                }
-            }
-        } else {
-            groups(package.title, package.phases)
-        }
-    }
-
-    private func groups(_ title: String, _ phases: [MediaPackage.Phase]) -> some View {
-        grid(title) {
+    private func groups(_ parent: MediaItem, _ phases: [MediaPackage.Phase]) -> AnyView {
+        AnyView(grid(parent.title) {
             ForEach(phases, id: \.title) { phase in
+                let node = MediaPackage.folder(phase.title, poster: phase.poster, parent: parent)
                 NavigationLink {
                     if let sections = phase.sections {
-                        grid(phase.title) {
-                            ForEach(sections, id: \.title) { section in
-                                NavigationLink { titles(section) } label: {
-                                    folder(section.title, poster: section.poster)
-                                }
-                            }
-                        }
+                        groups(node, sections)
                     } else {
-                        titles(phase)
+                        titles(phase, parent: node)
                     }
                 } label: { folder(phase.title, poster: phase.poster) }
+                .posterMenu(item: node, actions: actions)
             }
-        }
+        })
     }
 
-    private func titles(_ phase: MediaPackage.Phase) -> some View {
+    private func titles(_ phase: MediaPackage.Phase, parent: MediaItem) -> some View {
         grid(phase.title) {
             ForEach(phase.entries) { entry in
                 if !entry.available {
@@ -199,13 +238,15 @@ struct PackageSection: View {
                     Button { play(video) } label: { entryCard(entry) }
                         .posterMenu(item: video, actions: actions)
                 } else {
-                    NavigationLink { series(entry) } label: { entryCard(entry) }
+                    let node = MediaPackage.entryFolder(entry, parent: parent)
+                    NavigationLink { series(entry, parent: node) } label: { entryCard(entry) }
+                        .posterMenu(item: node, actions: actions)
                 }
             }
         }
     }
 
-    @ViewBuilder private func series(_ entry: MediaPackage.Entry) -> some View {
+    @ViewBuilder private func series(_ entry: MediaPackage.Entry, parent: MediaItem) -> some View {
         let videos = entry.videos
         let seasons = Set(entry.episodes?.map(\.season) ?? []).sorted()
         if seasons.count > 1 {
@@ -215,6 +256,7 @@ struct PackageSection: View {
                     NavigationLink {
                         episodes(entry, title: title, videos: videos.filter { $0.detail == title })
                     } label: { folder(title, poster: entry.poster) }
+                    .posterMenu(item: MediaPackage.folder(title, poster: entry.poster, parent: parent), actions: actions)
                 }
             }
         } else {
@@ -254,7 +296,6 @@ struct PackageSection: View {
     }
 
     private func folder(_ title: String, poster: URL) -> some View {
-        // Virtual folders never enter the network browser or download manager.
         PosterCard(item: MediaItem(title: title, url: poster, kind: .directory, poster: poster),
                    flexible: true)
     }

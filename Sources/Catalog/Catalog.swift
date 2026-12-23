@@ -148,6 +148,12 @@ enum Catalog {
     }
 
     static func listing(_ item: MediaItem) async throws -> [MediaItem] {
+        #if canImport(UIKit)
+        if item.url.scheme == "flux-package" {
+            guard let listing = MediaPackage.listings[item.url] else { throw URLError(.fileDoesNotExist) }
+            return listing()
+        }
+        #endif
         let children = try await rawListing(item).map { $0.withPosterParent(item) }
         await PosterIndex.shared.register(children, under: item)
         return children

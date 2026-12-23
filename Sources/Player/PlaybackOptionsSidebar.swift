@@ -4,6 +4,7 @@ import VLCKit
 struct PlaybackOptionsSidebar: View {
     @ObservedObject var playback: Playback
     @Binding var speed: Float
+    @Binding var lockRotationOnly: Bool
     let inParty: Bool
     let close: () -> Void
     @State private var page: Page?
@@ -12,6 +13,7 @@ struct PlaybackOptionsSidebar: View {
         case speed = "Playback Speed"
         case equalizer = "Equalizer"
         case sleep = "Sleep Timer"
+        case lockBehavior = "Lock Behavior"
     }
 
     var body: some View {
@@ -66,6 +68,12 @@ struct PlaybackOptionsSidebar: View {
                 Text(playback.equalizerPreset.map { VLCAudioEqualizer.presets[$0].name } ?? "Off")
             }
             menu(.sleep, icon: "moon.zzz") { timerStatus }
+            menu(.lockBehavior, icon: "lock") {
+                Text(lockRotationOnly ? "Only Rotation" : "Default")
+            }
+        case .lockBehavior:
+            choice("Default", selected: !lockRotationOnly) { lockRotationOnly = false }
+            choice("Only Rotation", selected: lockRotationOnly) { lockRotationOnly = true }
         case .speed:
             if inParty {
                 Text("Teleparty keeps playback at 1× for everyone.")

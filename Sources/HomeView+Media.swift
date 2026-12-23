@@ -28,7 +28,7 @@ extension HomeView {
                 Button("Download Folder") { Task { await offline.downloadFolder(item) } }
                     .disabled(offline.collecting)
             }
-            ShareLink(item: item.url)
+            if item.url.scheme != "flux-package" { ShareLink(item: item.url) }
         })
     }
 
