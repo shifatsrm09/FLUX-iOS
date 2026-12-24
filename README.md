@@ -77,6 +77,22 @@ season, and tap an episode. Continue Watching saves your place for the next time
 Each viewer needs a network that can reach the selected BDIX source. Teleparty synchronizes
 playback controls while each device streams the video directly. Local files stay on your phone.
 
+## Sync Devices
+
+In FLUX on Windows, open **Settings → Sync Devices** and create a code. Scan the QR
+with iPhone Camera and tap the FLUX prompt, or enter the ten digits under **Settings →
+Sync Devices** on iPhone. Compare all three groups of characters. If they match,
+confirm first on the joining device, then on the device showing the QR.
+
+The five-minute link contains only the pairing code. Each trusted device can invite
+or disconnect others. FLUX syncs online bookmarks and playback history, including
+Continue Watching, through encrypted records. Pausing, closing the player and finishing
+a video save progress. Pending changes retry on reconnect. Local files stay on the device.
+Disconnecting the last device deletes the cloud copy. There is no account recovery.
+
+The client uses CryptoKit and [Monocypher](Vendor/CMonocypher/LICENCE.md) for
+compatibility with FLUX on Windows.
+
 ## Installation
 
 You can install `FLUX.ipa` using your preferred IPA sideloading method. The steps below use

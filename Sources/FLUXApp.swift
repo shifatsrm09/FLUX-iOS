@@ -77,9 +77,20 @@ final class FluxSceneDelegate: NSObject, UIWindowSceneDelegate {
             .accentColor(.fluxAccent))
         self.window = window
         window.makeKeyAndVisible()
+        if let url = connectionOptions.urlContexts.first?.url { DeviceSync.shared.open(url) }
     }
 
-    func sceneDidBecomeActive(_ scene: UIScene) { Playback.shared.applicationPhaseChanged(.active) }
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        if let url = contexts.first?.url { DeviceSync.shared.open(url) }
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        Playback.shared.applicationPhaseChanged(.active)
+        DeviceSync.shared.setActive(true)
+    }
     func sceneWillResignActive(_ scene: UIScene) { Playback.shared.applicationPhaseChanged(.inactive) }
-    func sceneDidEnterBackground(_ scene: UIScene) { Playback.shared.applicationPhaseChanged(.background) }
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        Playback.shared.applicationPhaseChanged(.background)
+        DeviceSync.shared.setActive(false)
+    }
 }

@@ -79,6 +79,16 @@ struct HomeView: View {
         }
         .environmentObject(connections)
         .onAppear { connections.startOnce() }
+        .onReceive(DeviceSync.shared.$openSettings) { requested in
+            guard requested else { return }
+            DispatchQueue.main.async {
+                DeviceSync.shared.openSettings = false
+                showTeleparty = false
+                stream = nil
+                selectedTab = 3
+                settingsPath = [.sync]
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             // iOS can suspend path delivery while FLUX is in the background.
             connections.scheduleRefresh()

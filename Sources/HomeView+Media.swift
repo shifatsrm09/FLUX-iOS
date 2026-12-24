@@ -13,6 +13,7 @@ extension HomeView {
                 var updated = bookmarks.filter { $0.id != item.id }
                 if !saved { updated.insert(item, at: 0) }
                 bookmarkData = encode(updated)
+                DeviceSync.shared.bookmark(item, removed: saved)
             } label: {
                 Label(saved ? "Remove Bookmark" : "Bookmark", systemImage: saved ? "bookmark.slash" : "bookmark")
             }

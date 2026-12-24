@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum SettingsRoute: Hashable { case servers }
+enum SettingsRoute: Hashable { case servers, sync }
 
 struct SettingsScreen: View {
     @ObservedObject var offline: OfflineLibrary
@@ -29,6 +29,7 @@ struct SettingsScreen: View {
         .navigationDestination(for: SettingsRoute.self) { route in
             switch route {
             case .servers: ServerSettings()
+            case .sync: SyncDevicesScreen()
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -57,6 +58,9 @@ struct SettingsScreen: View {
                 }
                 NavigationLink { StorageSettings(offline: offline, play: play) } label: {
                     row("Downloads & Storage", "arrow.down.circle", fileSize(offline.storageBytes))
+                }
+                NavigationLink(value: SettingsRoute.sync) {
+                    row("Sync Devices", "arrow.triangle.2.circlepath")
                 }
                 NavigationLink { HistorySettings() } label: {
                     row("Watch History", "clock.arrow.circlepath")
@@ -271,18 +275,20 @@ private struct HistorySettings: View {
         Form {
             Section {
                 Toggle("Save watch history", isOn: $save)
+                    .onChange(of: save) { DeviceSync.shared.historyPreferenceChanged($0) }
             } footer: {
                 Text("Turn this off to stop saving new titles, stream links and playback positions. Existing history is kept.")
             }
             Section {
                 Button("Clear watch history", role: .destructive) { clear = true }
             } footer: {
-                Text("Clears Continue Watching, saved positions and the last stream link. Bookmarks and Library files stay on this device.")
+                Text("Clears Continue Watching and saved positions on linked devices, and the last stream link here. Bookmarks and Library files stay on this device.")
             }
         }
         .navigationTitle("Watch History").navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Clear watch history and saved positions?", isPresented: $clear, titleVisibility: .visible) {
             Button("Clear watch history", role: .destructive) {
+                DeviceSync.shared.clearHistory()
                 for key in ["recentMedia", "playbackPositions", "playbackDurations", "lastStreamAddress"] {
                     UserDefaults.standard.removeObject(forKey: key)
                 }

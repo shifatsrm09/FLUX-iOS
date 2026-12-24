@@ -308,6 +308,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var seekIssuedAt: Date?
     private var durationMilliseconds = 0.0
     private var lastPosition = 0.0
+    private var savedCheckpoint: (position: Double, duration: Double, complete: Bool)?
     private var audioChoiceMade = false
     private var subtitleChoiceMade = false
     private var bufferProgress = 1.0
@@ -411,6 +412,7 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         nowPlaying = nil
         mediaItem = media
         self.history = history
+        savedCheckpoint = nil
         preferenceKeys = keys
         preferences = PlaybackPreferences.load(keys.scope)
         landscapeMode = landscape
@@ -778,11 +780,23 @@ final class Playback: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private func savedPosition(for history: PlaybackHistory) -> Double {
         guard UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true else { return 0 }
         let position = history.value("playbackPositions")
-        return (0.001..<0.97).contains(position) ? position : 0
+        return (0.001..<1.0).contains(position) ? position : 0
     }
 
     private func storePosition() {
-        history?.save(position: lastPosition, duration: durationMilliseconds, finished: finished)
+        guard let history else { return }
+        // A second stop after a pause must not overwrite progress from another device.
+        let complete = finished || lastPosition >= 1
+        if let saved = savedCheckpoint, saved.complete == complete,
+           complete || (saved.position == lastPosition && saved.duration == durationMilliseconds) { return }
+        guard UserDefaults.standard.object(forKey: "saveWatchHistory") as? Bool ?? true else { return }
+        savedCheckpoint = (lastPosition, durationMilliseconds, complete)
+        history.save(position: lastPosition, duration: durationMilliseconds, finished: finished)
+        let title = mediaItem?.title ?? history.source.lastPathComponent
+        Task { @MainActor [lastPosition, durationMilliseconds, finished] in
+            DeviceSync.shared.checkpoint(history, title: title, position: lastPosition,
+                                         duration: durationMilliseconds, finished: finished)
+        }
     }
 
     // MARK: - Time formatting

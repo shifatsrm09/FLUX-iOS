@@ -18,7 +18,9 @@ let package = Package(
     platforms: [.iOS(.v16)],
     products: [.library(name: "FLUX", targets: ["FLUX"])],
     targets: [
-        .target(name: "FLUX", dependencies: ["VLCKit"], path: "Sources", resources: [.copy("Resources")]),
+        .target(name: "CMonocypher", path: "Vendor/CMonocypher",
+                exclude: ["LICENCE.md"], publicHeadersPath: "include"),
+        .target(name: "FLUX", dependencies: ["VLCKit", "CMonocypher"], path: "Sources", resources: [.copy("Resources")]),
         vlcTarget
     ]
 )

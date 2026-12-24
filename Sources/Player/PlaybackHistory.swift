@@ -35,7 +35,7 @@ struct PlaybackHistory {
             values[source.absoluteString] = value
             defaults.set(values, forKey: name)
         }
-        let complete = finished || position >= 0.97
+        let complete = finished || position >= 1
         write(!complete && position > 0.001 ? position : nil, to: "playbackPositions")
         if duration > 0 { write(duration, to: "playbackDurations") }
         guard complete, let data = defaults.data(forKey: "recentMedia"),
