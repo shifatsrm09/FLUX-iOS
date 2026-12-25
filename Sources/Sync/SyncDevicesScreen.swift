@@ -168,8 +168,8 @@ struct SyncDevicesScreen: View {
                     }
                     Text(sync.pairStatus).font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    if !sync.comparison.isEmpty {
-                        Button("Codes match") { sync.approve() }.disabled(!sync.canApprove)
+                    if sync.canApprove {
+                        Button("Codes match") { sync.approve() }
                             .frame(minHeight: 46)
                     }
                     Button("Cancel", role: .cancel) { sync.cancel() }.frame(minHeight: 46)

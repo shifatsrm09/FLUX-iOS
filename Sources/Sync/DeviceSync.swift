@@ -34,7 +34,6 @@ final class DeviceSync: ObservableObject {
     private var peer = ""
     private var agreed = false
     private var secret: SyncKey?
-    private var candidate: SyncLink?
     private var events: URLSessionWebSocketTask?
     private var retry: Task<Void, Never>?
     private var delay = 2
@@ -71,13 +70,44 @@ final class DeviceSync: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(body)
         let (data, response) = try await session.data(for: req)
-        let result = try JSONDecoder().decode(SyncReply.self, from: data)
-        if result.revoked == true {
+        guard let http = response as? HTTPURLResponse else { throw SyncFailure.unavailable }
+        if http.statusCode == 403, (try? JSONDecoder().decode(SyncReply.self, from: data))?.revoked == true {
             if link?.id == group.id { try disconnect() }
             throw SyncFailure.revoked
         }
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncFailure.unavailable }
-        return result
+        guard http.statusCode == 200 else { throw SyncFailure.http(http.statusCode) }
+        return try JSONDecoder().decode(SyncReply.self, from: data)
+    }
+
+    private func failure(_ error: Error, step: String, socket: URLSessionWebSocketTask? = nil) -> String {
+        let code: Int?
+        if case SyncFailure.http(let status) = error {
+            code = status
+        } else {
+            code = (socket?.response as? HTTPURLResponse)?.statusCode
+        }
+        if let code, code >= 400 {
+            let reason: String
+            switch code {
+            case 409 where step == "Add device": reason = "The group has 10 devices. Disconnect one first."
+            case 409, 410: reason = "Code expired, already used or unavailable. Create a new code."
+            case 429: reason = "Too many requests. Wait one minute and retry."
+            case 401, 403: reason = "Access denied. Start pairing again."
+            default: reason = "The service rejected the request. Try again."
+            }
+            return "\(step) failed (HTTP \(code)). \(reason)"
+        }
+        switch error {
+        case SyncFailure.storage: return "Couldn’t save the device link in Keychain. Unlock your device and try again."
+        case SyncFailure.revoked: return "This device no longer has access to the sync group."
+        case SyncFailure.invalid: return "\(step) failed. The encrypted data couldn’t be verified."
+        case is DecodingError: return "\(step) failed. The response was incomplete or invalid."
+        default: break
+        }
+        if let socket, socket.closeCode == .normalClosure {
+            return "The pairing session ended. Create a new code and try again."
+        }
+        return "\(step) failed. \(error.localizedDescription)"
     }
 
     static func valid(_ code: String) -> Bool {
@@ -107,8 +137,8 @@ final class DeviceSync: ObservableObject {
         let token = link?.token ?? Data.randomBytes(32).syncHex
         let group = link ?? SyncLink(room: Data(("flux:" + token).utf8).sha256.syncHex,
                                      token: token, key: .randomBytes(32))
-        candidate = group
         hosting = input == nil
+        status = ""
         pairing = true
         pairStatus = "Connecting…"
         let local = Curve25519.KeyAgreement.PrivateKey()
@@ -120,33 +150,50 @@ final class DeviceSync: ObservableObject {
         let socket = session.webSocketTask(with: req)
         pairSocket = socket
         Task {
+            var step = "Create group"
             do {
                 if hosting && link == nil { _ = try await post("create", group, [String:String]()) }
                 guard pairSocket === socket else { return }
+                step = "Pairing connection"
                 socket.resume()
                 while pairSocket === socket {
                     let frame = try await socket.receive()
-                    guard pairSocket === socket, case .string(let message) = frame else { break }
+                    guard pairSocket === socket else { return }
+                    guard case .string(let message) = frame else { throw SyncFailure.invalid }
                     if hosting && message == "ready" {
                         code = pin
-                        pairStatus = "Enter this code on your other device within five minutes."
+                        pairStatus = "Valid for five minutes. Keep this code private. Anyone with it can join."
                     } else if let secret {
                         if hosting && message == "confirmed" && !agreed {
-                            canApprove = true
-                            pairStatus = "The other device confirmed. Check the characters before approving."
+                            // Only the joining device asks the user to compare codes.
+                            agreed = true
+                            pairStatus = "Linking…"
+                            step = "Add device"
+                            _ = try await post("add", group, ["id": peer])
+                            guard pairSocket === socket else { return }
+                            if link == nil { try install(group) }
+                            step = "Send invitation"
+                            let invite = Invitation(room: group.room, key: group.key.syncHex)
+                            try await socket.send(.string(try secret.seal(invite, binding: pin)))
                         } else if hosting && agreed && message == "sent" {
                             cancel()
                             exchange()
                         } else if !hosting && agreed {
+                            step = "Verify invitation"
                             let invite: Invitation = try secret.open(message, binding: pin)
                             _ = try Data(syncHex: invite.room)
                             let joined = SyncLink(room: invite.room, token: token, key: try Data(syncHex: invite.key))
-                            _ = try await post("sync", joined, SyncBatch(since: 0, rows: []))
+                            step = "Check group access"
+                            let reply = try await post("sync", joined, SyncBatch(since: 0, rows: []))
+                            guard reply.members?.contains(where: { $0.id == joined.id }) == true else {
+                                throw SyncFailure.revoked
+                            }
                             guard pairSocket === socket else { return }
                             try install(joined)
                             cancel()
                         } else { throw SyncFailure.invalid }
                     } else {
+                        step = "Verify device"
                         let other = try JSONDecoder().decode(Peer.self, from: Data(message.utf8))
                         _ = try Data(syncHex: other.id)
                         let remote = try Data(syncHex: other.pub)
@@ -161,33 +208,29 @@ final class DeviceSync: ObservableObject {
                         secret = SyncKey(bytes: context.sha256)
                         let match = (Data("compare".utf8) + context.sha256).sha256.syncHex
                         comparison = [0,4,8].map { String(match.dropFirst($0).prefix(4)) }.joined(separator: " ").uppercased()
-                        pairStatus = hosting ? "Compare both screens. Confirm on the joining device first." : "Confirm only if both screens match."
+                        step = "Pairing connection"
+                        pairStatus = hosting ? "Confirm on the joining device. Cancel if the codes differ." : "Confirm only if both screens match."
                         canApprove = !hosting
                     }
                 }
             } catch {
-                if pairSocket === socket { cancel("Pairing ended. Check the code or create a new one.") }
+                if pairSocket === socket { cancel(failure(error, step: step, socket: socket)) }
             }
         }
     }
 
     func approve() {
-        guard canApprove, let socket = pairSocket, let group = candidate, let secret else { return }
+        guard !hosting, canApprove, let socket = pairSocket else { return }
         canApprove = false
         agreed = true
-        pairStatus = hosting ? "Linking…" : "Waiting for approval on the other device…"
+        pairStatus = "Linking…"
         Task {
+            guard pairSocket === socket else { return }
             do {
-                if hosting {
-                    _ = try await post("add", group, ["id": peer])
-                    guard pairSocket === socket else { return }
-                    if link == nil { try install(group) }
-                    let invite = Invitation(room: group.room, key: group.key.syncHex)
-                    try await socket.send(.string(try secret.seal(invite, binding: code)))
-                } else {
-                    try await socket.send(.string("confirmed"))
-                }
-            } catch { if pairSocket === socket { cancel("Couldn’t complete pairing. Try again.") } }
+                try await socket.send(.string("confirmed"))
+            } catch {
+                if pairSocket === socket { cancel(failure(error, step: "Send confirmation", socket: socket)) }
+            }
         }
     }
 
@@ -195,7 +238,6 @@ final class DeviceSync: ObservableObject {
         pairSocket?.cancel(with: .goingAway, reason: nil)
         pairSocket = nil
         secret = nil
-        candidate = nil
         agreed = false
         canApprove = false
         peer = ""
@@ -221,7 +263,7 @@ final class DeviceSync: ObservableObject {
             guard link?.id == group.id else { return }
             if id == group.id { try disconnect() }
             else { members = result.members ?? [] }
-        } catch { if link != nil { status = "Couldn’t remove device. Try again." } }
+        } catch { if link != nil { status = failure(error, step: "Remove device") } }
     }
 
     private func disconnect() throws {
@@ -306,7 +348,7 @@ final class DeviceSync: ObservableObject {
                 status = "Up to date"
             } catch {
                 guard link?.id == group.id else { return }
-                status = "Sync paused. Changes will retry when connected."
+                status = failure(error, step: "Sync") + " Changes will retry automatically."
                 scheduleRetry()
             }
         }

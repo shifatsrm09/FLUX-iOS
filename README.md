@@ -82,7 +82,8 @@ playback controls while each device streams the video directly. Local files stay
 In FLUX on Windows, open **Settings → Sync Devices** and create a code. Scan the QR
 with iPhone Camera and tap the FLUX prompt, or enter the ten digits under **Settings →
 Sync Devices** on iPhone. Compare all three groups of characters. If they match,
-confirm first on the joining device, then on the device showing the QR.
+tap **Codes match** once on the joining device. The host links automatically.
+Keep the QR and code private. Anyone with the active code can join.
 
 The five-minute link contains only the pairing code. Each trusted device can invite
 or disconnect others. FLUX syncs online bookmarks and playback history, including

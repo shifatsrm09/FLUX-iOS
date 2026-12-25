@@ -3,7 +3,7 @@ import Security
 import CryptoKit
 import CMonocypher
 
-enum SyncFailure: Error { case invalid, unavailable, revoked, storage }
+enum SyncFailure: Error { case invalid, unavailable, revoked, storage, http(Int) }
 
 extension Data {
     var syncHex: String { map { String(format: "%02x", $0) }.joined() }
