@@ -4,20 +4,80 @@ import ImageIO
 import CryptoKit
 
 struct PosterInfo {
-    let name: String
-    let year: String?
+    private(set) var name: String
+    private(set) var year: String?
+    private(set) var imdbID: String?
+    private(set) var unknownType = false
+    private(set) var conflicting = false
     let episode: String?
-    let series: Bool
+    private(set) var series: Bool
 
     static func key(_ text: String) -> String {
         text.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
     init(_ item: MediaItem) {
+        self.init(parsing: item)
+        let source = item.artworkSource ?? item.url
+        let parents = item.posterParents
+        if unknownType, let children = item.artworkChildren, children.contains(where: {
+            $0.title.range(of: #"(?i)\b(?:season[ ._-]*\d+|s\d+e\d+)\b"#, options: .regularExpression) != nil
+        }) {
+            series = true
+            unknownType = false
+        }
+        let seasonFolder = parents.first?.title.range(of: #"(?i)^(season|s)[ ._-]*\d+"#, options: .regularExpression) != nil
+        if seasonFolder || item.detail?.hasPrefix("Season ") == true {
+            series = true
+            unknownType = false
+        }
+        var relatives = parents.map(\.item)
+        // A direct search hit can have a dated movie directory but no registered parents.
+        if parents.isEmpty, item.kind == .video {
+            let folder = source.deletingLastPathComponent()
+            if !folder.lastPathComponent.isEmpty {
+                relatives.append(MediaItem(title: folder.lastPathComponent, url: folder, kind: .directory))
+            }
+        }
+        if let label = item.posterTitle {
+            relatives.insert(MediaItem(title: label, url: source, kind: .directory), at: 0)
+        }
+        for relative in relatives {
+            let other = PosterInfo(parsing: relative)
+            let key = Self.key(other.name)
+            guard !key.isEmpty, !["documents", "downloads", "movies", "tvshows", "flux"].contains(key) else { continue }
+            if series && (!parents.isEmpty || relative.title == item.posterTitle) &&
+                (name.isEmpty || (episode != nil && name.allSatisfy(\.isNumber))) {
+                name = other.name
+            }
+            guard key == Self.key(name) else { continue }
+            if other.series { series = true; unknownType = false }
+            if let year, let parentYear = other.year, year != parentYear { conflicting = true }
+            if let imdbID, let parentID = other.imdbID, imdbID != parentID { conflicting = true }
+            year = year ?? other.year
+            imdbID = imdbID ?? other.imdbID
+        }
+    }
+
+    func related(to node: PosterNode) -> Bool {
+        let other = PosterInfo(node.item)
+        guard !conflicting, !other.conflicting else { return false }
+        if let imdbID, let otherID = other.imdbID { return imdbID == otherID }
+        if let year, let otherYear = other.year, year != otherYear { return false }
+        guard series || unknownType, other.series || other.unknownType else { return false }
+        let key = Self.key(name)
+        return !key.isEmpty && key == Self.key(other.name)
+    }
+
+    private init(parsing item: MediaItem) {
         let local = (item.artworkSource ?? item.url).isFileURL
         let source = local && item.kind == .video ? item.url.lastPathComponent : item.title
+        let idPattern = #"(?i)(?<![a-z0-9])tt\d{7,10}(?![a-z0-9])"#
+        let identifiers = source + " " + (item.artworkSource ?? item.url).lastPathComponent
+        imdbID = identifiers.range(of: idPattern, options: .regularExpression).map { identifiers[$0].lowercased() }
         var raw = (source.removingPercentEncoding ?? source).withoutMediaExtension
             .replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)\bTV[ -]+mini[ -]*series\b"#, with: "series", options: .regularExpression)
         if local {
             raw = raw
                 .replacingOccurrences(of: #"(?i)^\s*(?:\[[^\]]+\]\s*|(?:www\s+)?[\w-]+\s+(?:com|net|org|to|in|cc|xyz|me|io)\s*[-–|:]\s*)+"#, with: "", options: .regularExpression)
@@ -34,8 +94,11 @@ struct PosterInfo {
         }
         let episodePattern = #"(?i)\b(?:s\d{1,2}\s*e\d{1,3}|(?:episode|ep|e)\s*\d{1,3})\b"#
         episode = match(episodePattern)?.uppercased()
-        let movieFolder = item.url.path.range(of: #"(?i)\bmovies?\b"#, options: .regularExpression) != nil
-        series = episode != nil || (item.kind == .directory && !movieFolder) || match(#"(?i)\b(?:series|season|s\d{1,2})\b"#) != nil
+        let path = (item.artworkSource ?? item.url).deletingLastPathComponent().path
+        let movieFolder = path.range(of: #"(?i)\bmovies?\b"#, options: .regularExpression) != nil
+        let seriesFolder = path.range(of: #"(?i)\b(?:series|tv shows|season[ ._-]*\d+)\b"#, options: .regularExpression) != nil
+        series = episode != nil || seriesFolder || match(#"(?i)\b(?:series|season|s\d{1,2})\b"#) != nil
+        unknownType = !series && !movieFolder && item.kind != .video
         let suffix = #"(?i)\b(?:(?:tv[ -]+)?(?:mini[ -]*)?series|season|s\d{1,2}|(?:480|720|1080|2160)p|4k|blu[- ]?ray|web[ -]?(?:rip|dl)|[xh]26[45]|hevc|dual audio)\b.*$"#
         let title = raw.replacingOccurrences(of: episodePattern + ".*$", with: "", options: .regularExpression)
             .replacingOccurrences(of: suffix, with: "", options: .regularExpression)
@@ -44,7 +107,8 @@ struct PosterInfo {
             ?? title.range(of: #"\b(?:19|20)\d{2}\b(?!.*\b(?:19|20)\d{2}\b)"#, options: .regularExpression)
         let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-()[]"))
         let prefix = date.map { String(title[..<$0.lowerBound]).trimmingCharacters(in: trim) } ?? ""
-        let premiere = rangeYear.map { String(raw[$0]) }
+        let seriesYear = match(#"(?i)(?:mini[ -]*)?series[ ,:(]+(?:19|20)\d{2}\b"#)
+        let premiere = rangeYear.map { String(raw[$0]) } ?? seriesYear.map { String($0.suffix(4)) }
         year = premiere ?? (prefix.isEmpty ? nil : date.map { String(title[$0]) })
         name = (prefix.isEmpty ? title : prefix)
             .replacingOccurrences(of: #"\[[^\]]*\]"#, with: "", options: .regularExpression)
@@ -81,6 +145,7 @@ struct PosterArtwork: View {
         }
         .task(id: retry) {
             needsFallback = false
+            artwork = nil
             let result = await Self.resolve(item, lookup: lookup)
             guard !Task.isCancelled else { return }
             artwork = result?.image
@@ -98,146 +163,69 @@ struct PosterArtwork: View {
         if (item.artworkSource ?? item.url).isFileURL, let cover = await localCover(item) {
             return PosterResolver.Match(image: cover, direct: true)
         }
-        if lookup, let poster = seriesPoster(item) {
-            let image = await images.resolve(poster.absoluteString) {
-                let directory = URL.cachesDirectory.appendingPathComponent("LibraryPosters", isDirectory: true)
-                let file = directory.appendingPathComponent("tt0185906.jpg")
-                if let data = try? Data(contentsOf: file), let cached = thumbnail(data) { return cached }
-                guard let data = try? await Catalog.request(URLRequest(url: poster, timeoutInterval: 10)),
-                      let decoded = thumbnail(data) else { return nil }
-                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try? data.write(to: file, options: .atomic)
-                return decoded
-            }
-            if let image {
-                await PosterIndex.shared.remember(poster, for: item)
-                return PosterResolver.Match(image: image, direct: true)
-            }
-        }
-        var candidate = item
-        if lookup, item.url.isFileURL, item.poster == nil {
-            let info = PosterInfo(item)
-            if let poster = packagePosters[PosterInfo.key(info.name)]?.first(where: {
-                $0.series == info.series && (info.year == nil || $0.year == info.year)
-            }) {
-                candidate.poster = poster.url
-            } else if !info.series {
-                candidate.poster = bundledPosters[PosterInfo.key(info.name)]?.first {
-                    info.year == nil || $0.year == info.year
-                }?.url
-            }
-        }
-        if lookup, (item.artworkSource ?? item.url).isFileURL {
-            if let image = await importedPoster(candidate) {
-                return PosterResolver.Match(image: image, direct: true)
-            }
-            // A standalone movie should never borrow an unrelated folder's artwork.
-            if item.kind == .video, !PosterInfo(item).series, item.posterParents.isEmpty { return nil }
-        }
-        return await PosterResolver.resolve(candidate, lookup: lookup) { url in
-            await Self.images.resolve(url.absoluteString) { await Self.thumbnail(url) }
-        }
-    }
-
-    private static func seriesPoster(_ item: MediaItem) -> URL? {
-        // Cinemeta also lists a different series with this title from 2008.
-        let titles = [item.title] + [item.posterTitle].compactMap { $0 } + item.posterParents.map(\.title)
-        let matches = titles.filter { title in
-            title.range(of: #"(?i)^\s*(?:\[[^\]]+\]\s*)?(?:HBO[ ._-]+)?band[ ._-]+of[ ._-]+brothers(?:$|[^a-z])"#,
-                        options: .regularExpression) != nil
-        }
-        guard !matches.isEmpty, !matches.contains(where: {
-            $0.range(of: #"(?<!\d)2008(?!\d)"#, options: .regularExpression) != nil
-        }) else { return nil }
-        return URL(string: "https://images.metahub.space/poster/medium/tt0185906/img")
-    }
-
-    nonisolated private static func importedPoster(_ item: MediaItem) async -> UIImage? {
-        let info = PosterInfo(item)
-        let key = PosterInfo.key(info.name)
-        guard !key.isEmpty, !Task.isCancelled else { return nil }
-        let identity = "import:\(info.series):\(key):\(info.year ?? "")"
-        return await images.resolve(identity) {
-            let directory = URL.cachesDirectory.appendingPathComponent("LibraryPosters", isDirectory: true)
-            let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
-            let file = directory.appendingPathComponent(digest + ".jpg")
-            if let data = try? Data(contentsOf: file), let image = thumbnail(data) { return image }
-            func save(_ image: UIImage, from url: URL) async -> UIImage {
-                if let data = image.jpegData(compressionQuality: 0.9) {
-                    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                    try? data.write(to: file, options: .atomic)
+        let imported = (item.artworkSource ?? item.url).isFileURL
+        return await PosterResolver.resolve(item, lookup: lookup) { url in
+            // MetaHub can serve unrelated artwork for one size of a valid title.
+            // Resolve even saved links by ID before consulting the image cache.
+            if url.host == "images.metahub.space", url.path.hasPrefix("/poster/") {
+                guard let id = url.pathComponents.first(where: {
+                    $0.range(of: #"^tt[0-9]{7,10}$"#, options: .regularExpression) != nil
+                }) else { return nil }
+                return await images.resolve("imdb-art:" + id) {
+                    await imdbArtwork(id)
                 }
-                await PosterIndex.shared.remember(url, for: item)
-                return image
             }
-            func fetch(_ url: URL) async -> UIImage? {
-                await images.resolve(url.absoluteString) { await thumbnail(url) }
+            return await Self.images.resolve((imported ? "library:" : "") + url.absoluteString) {
+                if imported { return await importedPoster(url) }
+                return await Self.thumbnail(url)
             }
-            if let url = await Catalog.lookupPoster(info), let image = await fetch(url) {
-                return await save(image, from: url)
-            }
-            if let url = await alternatePoster(info), let image = await fetch(url) {
-                return await save(image, from: url)
-            }
-            if let url = item.poster, let image = await fetch(url) {
-                return await save(image, from: url)
-            }
-            return nil
         }
     }
 
-    // A separate image host also covers a missing or broken Cinemeta poster.
-    nonisolated private static func alternatePoster(_ info: PosterInfo) async -> URL? {
-        let title = info.name.lowercased().folding(options: .diacriticInsensitive, locale: .current)
-        guard let first = title.first, first.isASCII, first.isLetter || first.isNumber,
-              let query = title.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
-              let url = URL(string: "https://v3.sg.media-imdb.com/suggestion/\(first)/\(query).json"),
+    nonisolated private static func imdbArtwork(_ id: String) async -> UIImage? {
+        let directory = URL.cachesDirectory.appendingPathComponent("LibraryPosters", isDirectory: true)
+        let file = directory.appendingPathComponent("imdb-" + id + ".jpg")
+        if let data = try? Data(contentsOf: file), let image = thumbnail(data) { return image }
+        guard let url = URL(string: "https://v3.sg.media-imdb.com/suggestion/t/\(id).json"),
               let data = try? await Catalog.request(URLRequest(url: url, timeoutInterval: 8)),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let results = object["d"] as? [[String: Any]] else { return nil }
-        let key = PosterInfo.key(title)
-        for result in results {
-            guard let name = result["l"] as? String,
-                  PosterInfo.key(name.folding(options: .diacriticInsensitive, locale: .current)) == key,
-                  let type = result["qid"] as? String,
-                  ["movie", "tvMovie", "tvSeries", "tvMiniSeries", "short"].contains(type),
-                  let image = result["i"] as? [String: Any],
-                  let address = image["imageUrl"] as? String else { continue }
-            if let year = info.year, let release = result["y"] as? Int, String(release) != year { continue }
-            let sized = address.replacingOccurrences(of: "._V1_.jpg", with: "._V1_QL85_UX500_.jpg")
-            if let poster = MediaItem.webURL(sized), poster.host == "m.media-amazon.com" { return poster }
-        }
-        return nil
+              let results = object["d"] as? [[String: Any]],
+              let record = results.first(where: { $0["id"] as? String == id }),
+              let art = record["i"] as? [String: Any],
+              let address = art["imageUrl"] as? String else { return nil }
+        let sized = address.replacingOccurrences(of: "._V1_.jpg", with: "._V1_QL85_UX500_.jpg")
+        guard let poster = MediaItem.webURL(sized), poster.scheme == "https",
+              poster.host == "m.media-amazon.com",
+              let bytes = try? await Catalog.request(URLRequest(url: poster, timeoutInterval: 12)),
+              let image = thumbnail(bytes) else { return nil }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? bytes.write(to: file, options: .atomic)
+        return image
     }
 
-    private static let packagePosters: [String: [(series: Bool, year: String?, url: URL)]] = {
-        var result: [String: [(series: Bool, year: String?, url: URL)]] = [:]
-        for package in MediaPackage.catalogs {
-            for entry in package.phases.flatMap(\.allEntries) {
-                let year = entry.date.range(of: #"(?:19|20)\d{2}"#, options: .regularExpression)
-                    .map { String(entry.date[$0]) }
-                result[PosterInfo.key(entry.title), default: []].append((entry.series == true, year, entry.poster))
-            }
+    // Cache only the selected artwork. Titles alone cannot distinguish remakes.
+    nonisolated private static func importedPoster(_ url: URL) async -> UIImage? {
+        let directory = URL.cachesDirectory.appendingPathComponent("LibraryPosters", isDirectory: true)
+        let digest = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+        let file = directory.appendingPathComponent(digest + ".jpg")
+        if let data = try? Data(contentsOf: file), let image = thumbnail(data) { return image }
+        guard let image = await thumbnail(url) else { return nil }
+        if let data = image.jpegData(compressionQuality: 0.9) {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
         }
-        return result
-    }()
-
-    private static let bundledPosters: [String: [(year: String?, url: URL)]] = {
-        var result: [String: [(year: String?, url: URL)]] = [:]
-        for movie in Catalog.picks(for: .dhaka) {
-            guard let url = movie.poster else { continue }
-            let info = PosterInfo(movie)
-            result[PosterInfo.key(info.name), default: []].append((info.year, url))
-        }
-        return result
-    }()
+        return image
+    }
 
     nonisolated private static func localCover(_ item: MediaItem) async -> UIImage? {
         let root = URL.documentsDirectory.resolvingSymlinksInPath().path + "/"
         let folder = item.kind == .directory ? item.url : item.url.deletingLastPathComponent()
         var stems = item.kind == .video ? [item.url.deletingPathExtension()] : []
         var visited = Set<URL>()
-        for directory in [folder] + item.posterParents.map(\.url) where directory.isFileURL {
+        let info = PosterInfo(item)
+        let family = item.posterParents.filter { info.related(to: $0) }.map(\.url)
+        let directories = item.kind == .directory || info.series ? [folder] + family : family
+        for directory in directories where directory.isFileURL {
             guard visited.insert(directory).inserted else { continue }
             guard directory.resolvingSymlinksInPath().path.hasPrefix(root) else { continue }
             for name in ["poster", "cover", "folder"] {

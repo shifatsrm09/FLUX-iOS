@@ -66,7 +66,7 @@ extension MediaItem {
 /// authoritative, so a later direct match always wins.
 actor PosterIndex {
     #if os(iOS)
-    static let shared = PosterIndex(file: URL.cachesDirectory.appendingPathComponent("poster-links.json"))
+    static let shared = PosterIndex(file: URL.cachesDirectory.appendingPathComponent("poster-links-v2.json"))
     #else
     static let shared = PosterIndex()
     #endif
@@ -90,7 +90,8 @@ actor PosterIndex {
 
     func remember(_ image: URL, for item: MediaItem) {
         let node = PosterNode(item)
-        let parents = item.posterParents
+        let info = PosterInfo(item)
+        let parents = item.posterParents.filter { info.related(to: $0) }
         guard entries[node.id]?.direct != image || parents.contains(where: { entries[$0.id]?.descendant == nil }) else { return }
         entries[node.id, default: Entry()].direct = image
         entries[node.id]?.updated = Date()

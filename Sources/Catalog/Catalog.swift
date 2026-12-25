@@ -107,7 +107,7 @@ enum Catalog {
         }
     }
 
-    private static let posterCache = PosterCache<URL>(limit: 512)
+    private static let posterCache = PosterCache<PosterDecision>(limit: 512)
 
     static func poster(for item: MediaItem, info: PosterInfo, lookup: Bool = true) async -> URL? {
         if let poster = item.poster { return poster }
@@ -118,33 +118,87 @@ enum Catalog {
         return await lookupPoster(info)
     }
 
+    enum PosterDecision: Sendable {
+        case matched(URL)
+        case ambiguous
+    }
+
     static func lookupPoster(_ info: PosterInfo) async -> URL? {
-        guard UserDefaults.standard.object(forKey: "posterLookup") as? Bool ?? true else { return nil }
+        guard case let .matched(url)? = await posterDecision(info) else { return nil }
+        return url
+    }
+
+    static func posterDecision(_ info: PosterInfo) async -> PosterDecision? {
+        guard !Task.isCancelled, UserDefaults.standard.object(forKey: "posterLookup") as? Bool ?? true else { return nil }
+        if info.conflicting { return .ambiguous }
+        if let id = info.imdbID, let url = URL(string: "https://images.metahub.space/poster/medium/\(id)/img") {
+            return .matched(url)
+        }
         let key = PosterInfo.key(info.name)
         guard !key.isEmpty else { return nil }
-        let cacheKey = "\(info.series):\(key):\(info.year ?? "")"
-        guard !Task.isCancelled else { return nil }
+        let type = info.unknownType ? "unknown" : (info.series ? "series" : "movie")
+        let cacheKey = "\(type):\(key):\(info.year ?? "")"
         return await posterCache.resolve(cacheKey) { await lookup(info, key: key) }
     }
 
-    private static func lookup(_ info: PosterInfo, key: String) async -> URL? {
-        guard let encoded = info.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
-        for type in info.series ? ["series", "movie"] : ["movie", "series"] {
+    private static func lookup(_ info: PosterInfo, key: String) async -> PosterDecision? {
+        guard let query = info.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        let types = info.unknownType ? ["series", "movie"] : [info.series ? "series" : "movie"]
+        var identities = Set<String>()
+        var image: URL?
+        var incomplete = false
+        for type in types {
             guard !Task.isCancelled,
-                  let url = URL(string: "https://v3-cinemeta.strem.io/catalog/\(type)/top/search=\(encoded).json") else { return nil }
-            do {
-                let data = try await request(URLRequest(url: url, timeoutInterval: 10))
-                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let metas = object["metas"] as? [[String: Any]] else { continue }
-                for meta in metas {
-                    guard let name = meta["name"] as? String, PosterInfo.key(name) == key,
-                          let poster = meta["poster"] as? String, let result = MediaItem.webURL(poster) else { continue }
-                    if let year = info.year, let release = meta["releaseInfo"] as? String, !release.hasPrefix(year) { continue }
-                    return result
+                  let url = URL(string: "https://v3-cinemeta.strem.io/catalog/\(type)/top/search=\(query).json") else { return nil }
+            guard let data = try? await request(URLRequest(url: url, timeoutInterval: 10)),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let metas = object["metas"] as? [[String: Any]] else {
+                incomplete = true
+                continue
+            }
+            for meta in metas {
+                guard let title = meta["name"] as? String, PosterInfo.key(title) == key,
+                      (meta["type"] as? String ?? type) == type else { continue }
+                let release = meta["releaseInfo"] as? String
+                if let year = info.year, release?.hasPrefix(year) != true { continue }
+                let address = meta["poster"] as? String
+                let id = meta["imdb_id"] as? String ?? meta["id"] as? String ?? address
+                guard let id else { return .ambiguous }
+                identities.insert(id)
+                if identities.count > 1 { return .ambiguous }
+                if let address, let url = MediaItem.webURL(address) {
+                    if url.host == "images.metahub.space", id.hasPrefix("tt"),
+                       !url.pathComponents.contains(id) { continue }
+                    image = url
                 }
-            } catch { continue }
+            }
         }
-        return nil
+        if incomplete && info.unknownType { return nil }
+        if let image { return .matched(image) }
+
+        // A second catalog must agree with any known identity, including when
+        // the first catalog listed the title but supplied no usable artwork.
+        guard !Task.isCancelled, let first = info.name.lowercased().first, first.isASCII,
+              first.isLetter || first.isNumber,
+              let url = URL(string: "https://v3.sg.media-imdb.com/suggestion/\(first)/\(query).json"),
+              let data = try? await request(URLRequest(url: url, timeoutInterval: 8)),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = object["d"] as? [[String: Any]] else { return nil }
+        for result in results {
+            guard let name = result["l"] as? String, PosterInfo.key(name) == key,
+                  let kind = result["qid"] as? String,
+                  let id = result["id"] as? String else { continue }
+            let series = ["tvSeries", "tvMiniSeries"].contains(kind)
+            guard series || ["movie", "tvMovie", "short"].contains(kind),
+                  info.unknownType || series == info.series else { continue }
+            if let year = info.year, result["y"] as? Int != Int(year) { continue }
+            identities.insert(id)
+            if identities.count > 1 { return .ambiguous }
+            guard let art = result["i"] as? [String: Any], let address = art["imageUrl"] as? String else { continue }
+            let sized = address.replacingOccurrences(of: "._V1_.jpg", with: "._V1_QL85_UX500_.jpg")
+            if let url = MediaItem.webURL(sized), url.host == "m.media-amazon.com" { image = url }
+        }
+        return image.map(PosterDecision.matched)
     }
 
     static func listing(_ item: MediaItem) async throws -> [MediaItem] {
