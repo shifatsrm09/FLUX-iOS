@@ -84,11 +84,15 @@ final class DeviceSync: ObservableObject {
         code.utf8.count == 10 && code.utf8.allSatisfy { (48...57).contains($0) }
     }
 
-    func open(_ url: URL) {
+    static func pairingCode(_ value: String) -> String? {
         let prefix = "flux://sync/pair?code="
-        guard url.absoluteString.hasPrefix(prefix) else { return }
-        let pin = String(url.absoluteString.dropFirst(prefix.count))
-        guard Self.valid(pin) else { return }
+        guard value.hasPrefix(prefix) else { return nil }
+        let pin = String(value.dropFirst(prefix.count))
+        return valid(pin) ? pin : nil
+    }
+
+    func open(_ url: URL) {
+        guard let pin = Self.pairingCode(url.absoluteString) else { return }
         openSettings = true
         if link != nil { status = "Already linked. Disconnect before joining a different group." }
         else if !pairing { start(pin) }

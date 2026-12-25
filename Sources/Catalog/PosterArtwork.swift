@@ -98,6 +98,22 @@ struct PosterArtwork: View {
         if (item.artworkSource ?? item.url).isFileURL, let cover = await localCover(item) {
             return PosterResolver.Match(image: cover, direct: true)
         }
+        if lookup, let poster = seriesPoster(item) {
+            let image = await images.resolve(poster.absoluteString) {
+                let directory = URL.cachesDirectory.appendingPathComponent("LibraryPosters", isDirectory: true)
+                let file = directory.appendingPathComponent("tt0185906.jpg")
+                if let data = try? Data(contentsOf: file), let cached = thumbnail(data) { return cached }
+                guard let data = try? await Catalog.request(URLRequest(url: poster, timeoutInterval: 10)),
+                      let decoded = thumbnail(data) else { return nil }
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try? data.write(to: file, options: .atomic)
+                return decoded
+            }
+            if let image {
+                await PosterIndex.shared.remember(poster, for: item)
+                return PosterResolver.Match(image: image, direct: true)
+            }
+        }
         var candidate = item
         if lookup, item.url.isFileURL, item.poster == nil {
             let info = PosterInfo(item)
@@ -121,6 +137,19 @@ struct PosterArtwork: View {
         return await PosterResolver.resolve(candidate, lookup: lookup) { url in
             await Self.images.resolve(url.absoluteString) { await Self.thumbnail(url) }
         }
+    }
+
+    private static func seriesPoster(_ item: MediaItem) -> URL? {
+        // Cinemeta also lists a different series with this title from 2008.
+        let titles = [item.title] + [item.posterTitle].compactMap { $0 } + item.posterParents.map(\.title)
+        let matches = titles.filter { title in
+            title.range(of: #"(?i)^\s*(?:\[[^\]]+\]\s*)?(?:HBO[ ._-]+)?band[ ._-]+of[ ._-]+brothers(?:$|[^a-z])"#,
+                        options: .regularExpression) != nil
+        }
+        guard !matches.isEmpty, !matches.contains(where: {
+            $0.range(of: #"(?<!\d)2008(?!\d)"#, options: .regularExpression) != nil
+        }) else { return nil }
+        return URL(string: "https://images.metahub.space/poster/medium/tt0185906/img")
     }
 
     nonisolated private static func importedPoster(_ item: MediaItem) async -> UIImage? {
